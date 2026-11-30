@@ -34,6 +34,15 @@ export class Board extends BaseUuidEntity {
   @Column({ type: 'text', nullable: true })
   background: string | null;
 
+  @Column({ type: 'timestamptz', nullable: true })
+  startDate: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  dueDate: Date | null;
+
+  @Column({ type: 'boolean', default: false })
+  isCompleted: boolean;
+
   @Column({
     type: 'enum',
     enum: BoardVisibility,

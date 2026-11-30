@@ -83,6 +83,7 @@ export class BoardController {
       updateBoardDto.workspaceId,
       user.id,
     );
+
     if (!isOwn) {
       throw new ForbiddenException(
         'Bạn không có quyền thực hiện thao tác này!',

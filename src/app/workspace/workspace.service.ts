@@ -38,10 +38,16 @@ import {
 } from 'src/shared/types/notification.enum';
 import { NotificationService } from '../notification/notification.service';
 import { Message } from '../chat/entities/message.entity';
+import {
+  calculateDynamicProgress,
+  calculateTimeRemaining,
+} from 'src/shared/helpers/caculaterDate';
 interface BoardRaw {
   id: string;
   title: string;
   slug: string;
+  startDate: Date | null;
+  dueDate: Date | null;
   tasksCount: string;
   membersCount: string;
   updatedAt: Date;
@@ -72,6 +78,7 @@ export class WorkspaceService {
   // ==========================================
   // 1. TRUY VẤN (READ)
   // ==========================================
+
   async checkIsOwnOrLeaderWorkspace(
     workspaceId: string,
     userId: string,
@@ -137,7 +144,7 @@ export class WorkspaceService {
     page: number = 1,
     limit: number = 10,
     type: WorkspaceFilterType = WorkspaceFilterType.ALL,
-  ): Promise<{ data: Workspace[]; total: number; hasMore: boolean }> {
+  ): Promise<{ data: any[]; total: number; hasMore: boolean }> {
     const skip = (page - 1) * limit;
 
     // 1. Tạo điều kiện lọc cơ bản theo userId
@@ -179,7 +186,16 @@ export class WorkspaceService {
     });
 
     // 4. Lấy đối tượng Workspace ra khỏi Member
-    const workspaces = members.map((m) => m.workspace).filter(Boolean);
+    const workspaces = members
+      .map((m) => m.workspace)
+      .filter(Boolean)
+      .map((ws) => ({
+        ...ws,
+        startDate: ws.startDate ?? null,
+        dueDate: ws.dueDate ?? null,
+        progress: calculateDynamicProgress(ws.startDate, ws.dueDate),
+        timeRemaining: calculateTimeRemaining(ws.startDate, ws.dueDate),
+      }));
     const hasMore = page * limit < total;
 
     return { data: workspaces, total, hasMore };
@@ -247,6 +263,8 @@ export class WorkspaceService {
         id: true,
         name: true,
         description: true,
+        startDate: true,
+        dueDate: true,
         members: {
           id: true,
           role: true,
@@ -298,6 +316,8 @@ export class WorkspaceService {
         'board.id AS id',
         'board.title AS title',
         'board.slug AS slug',
+        'board.startDate AS "startDate"',
+        'board.dueDate AS "dueDate"',
         'board.updatedAt AS "updatedAt"',
       ])
       .addSelect((subQuery) => {
@@ -316,11 +336,13 @@ export class WorkspaceService {
       .orderBy('board.updatedAt', 'DESC')
       .getRawMany<BoardRaw>();
 
-    // 5. Trả về kết quả, map thêm trường isOnline cho từng user
+    // 5. Trả về kết quả, map thêm isOnline cho user và thông tin thời gian cho board
     return {
       id: workspace.id,
       name: workspace.name,
       description: workspace.description,
+      startDate: workspace.startDate ?? null,
+      dueDate: workspace.dueDate ?? null,
       members: membersList.map((m) => ({
         id: m.id,
         role: m.role,
@@ -337,6 +359,10 @@ export class WorkspaceService {
         id: b.id,
         title: b.title,
         slug: b.slug,
+        startDate: b.startDate,
+        dueDate: b.dueDate,
+        progress: calculateDynamicProgress(b.startDate, b.dueDate),
+        timeRemaining: calculateTimeRemaining(b.startDate, b.dueDate),
         tasksCount: parseInt(b.tasksCount || '0', 10),
         membersCount: parseInt(b.membersCount || '0', 10),
         updatedAt: b.updatedAt,

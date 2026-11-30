@@ -1,5 +1,10 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsDateString,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 
 export class CreateWorkspaceDto {
   @ApiProperty({ example: 'My Workspace' })
@@ -21,4 +26,14 @@ export class CreateWorkspaceDto {
   @IsString()
   @IsOptional()
   logo?: string;
+
+  @ApiPropertyOptional({ description: 'Thời gian bắt đầu' })
+  @IsOptional()
+  @IsDateString()
+  startDate?: string;
+
+  @ApiPropertyOptional({ description: 'Thời hạn hoàn thành' })
+  @IsOptional()
+  @IsDateString()
+  dueDate?: string;
 }

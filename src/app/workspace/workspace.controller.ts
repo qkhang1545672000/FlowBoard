@@ -35,6 +35,10 @@ import {
   PaginationQueryDto,
   WorkspaceFilterType,
 } from './dto/PaginationQuery.dto';
+import {
+  calculateDynamicProgress,
+  calculateTimeRemaining,
+} from 'src/shared/helpers/caculaterDate';
 @UseGuards(SessionAuthGuard)
 @ApiTags('Quản lý Workspace')
 @ApiBearerAuth()
@@ -42,19 +46,27 @@ import {
 export class WorkspaceController {
   constructor(private readonly workspaceService: WorkspaceService) {}
 
-  private mapWorkspaceResponse(ws: Workspace) {
+  private mapWorkspaceResponse(
+    ws: Workspace & { progress?: number; timeRemaining?: string },
+  ) {
     return {
       id: ws.id,
       name: ws.name,
       slug: ws.slug,
       updatedAt: ws.updatedAt,
+      startDate: ws.startDate ?? null,
+      dueDate: ws.dueDate ?? null,
+      progress:
+        ws.progress ?? calculateDynamicProgress(ws.startDate, ws.dueDate),
+      timeRemaining:
+        ws.timeRemaining ?? calculateTimeRemaining(ws.startDate, ws.dueDate),
       boardsCount: ws.boards ? ws.boards.length : 0, // Đếm số lượng board trong workspace
       members: ws.members
         ? ws.members.map((m) => ({
             id: m.userId,
             roleWorkspace: m.role,
             name: m.user?.name || 'Member',
-            image: m.user?.image || m.user?.image || null,
+            image: m.user?.image || null,
             joinedAt: m.createdAt,
           }))
         : [],
@@ -174,7 +186,6 @@ export class WorkspaceController {
     @Param('userId') userId: string,
     @Body('role') role: WorkspaceRole,
   ) {
-    console.log('rrrrrrr', role);
     const isOwn = await this.workspaceService.checkIsOwnOrLeaderWorkspace(
       workspaceId,
       user.id,

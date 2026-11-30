@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsArray,
+  IsDateString,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -54,4 +55,14 @@ export class CreateBoardDto {
   @IsString()
   @IsOptional()
   leaderId?: string | null;
+
+  @ApiPropertyOptional({ description: 'Thời gian bắt đầu' })
+  @IsOptional()
+  @IsDateString()
+  startDate?: string;
+
+  @ApiPropertyOptional({ description: 'Thời hạn hoàn thành' })
+  @IsOptional()
+  @IsDateString()
+  dueDate?: string;
 }
