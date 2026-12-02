@@ -62,7 +62,6 @@ export class AuthService {
     userId: string,
     updateData: UpdateUserDto & { image?: string },
   ) {
-    console.log('uuuduuucccccc', updateData);
     const user = await this.userService.getUser(userId);
 
     if (!user) {

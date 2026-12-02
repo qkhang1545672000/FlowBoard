@@ -12,6 +12,7 @@ import { Workspace } from 'src/app/workspace/entities/workspace.entity';
 import { ColumnEntity } from '../../column/entities/column.entity';
 import { Label } from '../../task/entities/label.entity';
 import { BoardMember } from './board-member.entity';
+import { BoardJob } from 'src/app/board-job/entities/board-job.entity';
 
 @Entity('boards')
 export class Board extends BaseUuidEntity {
@@ -52,6 +53,9 @@ export class Board extends BaseUuidEntity {
 
   @OneToMany(() => ColumnEntity, (col) => col.board)
   columns: ColumnEntity[];
+
+  @OneToMany(() => BoardJob, (job) => job.board)
+  jobs: BoardJob[];
 
   @DeleteDateColumn({ type: 'timestamp', nullable: true })
   deletedAt: Date | null;

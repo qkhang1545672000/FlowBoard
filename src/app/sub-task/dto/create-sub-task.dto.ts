@@ -1,12 +1,15 @@
 // create-sub-task.dto.ts
 import {
   IsBoolean,
+  IsEnum,
   IsOptional,
   IsString,
   IsISO8601,
   IsUUID,
+  IsNumber,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { SubTaskSource } from '../entities/sub-task.entity';
 
 export class CreateSubTaskDto {
   @ApiProperty({ description: 'ID của Task cha' })
@@ -22,6 +25,24 @@ export class CreateSubTaskDto {
   @IsOptional()
   completed?: boolean;
 
+  @ApiPropertyOptional({
+    description: 'Đánh dấu đầu việc bắt buộc phải thực hiện',
+    default: false,
+  })
+  @IsBoolean()
+  @IsOptional()
+  isRequired?: boolean;
+
+  @ApiPropertyOptional({
+    enum: SubTaskSource,
+    description:
+      'Nguồn gốc tạo công việc con (TASK_LEADER hoặc BOARD_REQUIRED)',
+    default: SubTaskSource.TASK_LEADER,
+  })
+  @IsEnum(SubTaskSource)
+  @IsOptional()
+  source?: SubTaskSource;
+
   @ApiPropertyOptional({ description: 'ID thành viên được giao việc' })
   @IsUUID()
   @IsOptional()
@@ -36,4 +57,9 @@ export class CreateSubTaskDto {
   @IsISO8601()
   @IsOptional()
   dueDate?: string | null;
+
+  @ApiPropertyOptional({ description: 'Thứ tự sắp xếp công việc con' })
+  @IsNumber()
+  @IsOptional()
+  position?: number;
 }

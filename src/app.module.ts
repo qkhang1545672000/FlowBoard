@@ -24,6 +24,7 @@ import { ActivityLogModule } from './app/activity-log/activity-log.module';
 import { SubTaskModule } from './app/sub-task/sub-task.module';
 import { NotificationModule } from './app/notification/notification.module';
 import { CloudinaryModule } from './app/cloudinary/cloudinary.module';
+import { BoardJobModule } from './app/board-job/board-job.module';
 
 const envFile =
   process.env.NODE_ENV === 'production'
@@ -57,6 +58,7 @@ const envFile =
     SubTaskModule,
     NotificationModule,
     CloudinaryModule,
+    BoardJobModule,
   ],
   providers: [
     {

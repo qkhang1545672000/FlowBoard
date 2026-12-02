@@ -178,20 +178,25 @@ export class AuthController {
     @UploadedFile() file: Express.Multer.File,
     @Body() updateUserDto: UpdateUserDto,
   ) {
-    let imageUrl = undefined;
+    let imageUrl: string | undefined;
 
     // Nếu người dùng có chọn file ảnh mới để tải lên
     if (file) {
-      const uploadResult = await this.cloudinaryService.uploadImage(file);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
-      imageUrl = (uploadResult as any).secure_url; // Lấy URL an toàn từ Cloudinary
+      const uploadResult = await this.cloudinaryService.uploadWithContext(
+        file,
+        {
+          scope: 'avatar',
+          publicId: `user_${currentUser.id}`,
+        },
+        'image',
+      );
+      imageUrl = uploadResult.secure_url;
     }
 
     // Gọi service xử lý update vào cơ sở dữ liệu (kết hợp cả dữ liệu chữ và ảnh mới nếu có)
     return this.authService.updateProfile(currentUser.id, {
       ...updateUserDto,
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      ...(imageUrl && { image: imageUrl }), // Nếu có ảnh mới thì cập nhật thêm trường image
+      ...(imageUrl && { image: imageUrl }),
     });
   }
 }
