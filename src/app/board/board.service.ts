@@ -20,6 +20,8 @@ import {
 import { TaskMember } from '../task/entities/task-member.entity';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { ActivityLog } from '../activity-log/entities/activity-log.entity';
+import { SubTaskStatus } from 'src/shared/types/sub-task-status.enum';
+import { SubTask, SubTaskSource } from '../sub-task/entities/sub-task.entity';
 
 @Injectable()
 export class BoardService {
@@ -32,6 +34,8 @@ export class BoardService {
     private readonly taskMemberRepository: Repository<TaskMember>,
     @InjectRepository(ActivityLog)
     private readonly activityLogRepository: Repository<ActivityLog>,
+    @InjectRepository(SubTask)
+    private readonly subTaskRepository: Repository<SubTask>,
     @InjectRepository(WorkspaceMember)
     private readonly workspaceMemberRepository: Repository<WorkspaceMember>,
     private readonly dataSource: DataSource,
@@ -41,7 +45,6 @@ export class BoardService {
   /**
    * Tạo mới 1 Board và tự động thêm User tạo vào làm ADMIN của Board đó
    */
-
   async isCheckMemberBoard(boardId: string, userId: string): Promise<boolean> {
     const member = await this.boardMemberRepository.findOne({
       where: { boardId, userId },
@@ -49,6 +52,7 @@ export class BoardService {
 
     return !!member; // Trả về true nếu là thành viên, ngược lại trả về false
   }
+
   async create(createBoardDto: CreateBoardDto, currentUserId: string) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -59,7 +63,7 @@ export class BoardService {
       const existingBoard = await queryRunner.manager.findOne(Board, {
         where: {
           slug: createBoardDto.slug,
-          workspaceId: createBoardDto.workspaceId, // Thêm điều kiện này nếu slug chỉ cần unique trong cùng workspace
+          workspaceId: createBoardDto.workspaceId,
         },
       });
 
@@ -72,7 +76,7 @@ export class BoardService {
         title: createBoardDto.title,
         description: createBoardDto.description,
         workspaceId: createBoardDto.workspaceId,
-        slug: createBoardDto.slug, // Lưu slug từ DTO
+        slug: createBoardDto.slug,
       });
       const savedBoard = await queryRunner.manager.save(board);
 
@@ -85,10 +89,7 @@ export class BoardService {
 
       if (uniqueMemberIds.length > 0) {
         workspaceMembers = await queryRunner.manager.find(WorkspaceMember, {
-          where: [
-            { id: In(uniqueMemberIds) }, // Khớp với id của bảng workspace_members
-            { userId: In(uniqueMemberIds) }, // Khớp với user_id của bảng workspace_members
-          ],
+          where: [{ id: In(uniqueMemberIds) }, { userId: In(uniqueMemberIds) }],
         });
       }
 
@@ -136,6 +137,183 @@ export class BoardService {
     }
   }
 
+  async getBoardSubTaskEvaluation(boardId: string, userId: string) {
+    // 1. Kiểm tra quyền truy cập Board
+    const board = await this.boardRepository.findOne({
+      where: {
+        id: boardId,
+        workspace: {
+          members: {
+            userId,
+          },
+        },
+      },
+      select: {
+        id: true,
+        title: true,
+        workspaceId: true,
+      },
+    });
+
+    if (!board) {
+      throw new NotFoundException(
+        'Board không tồn tại hoặc bạn không có quyền truy cập',
+      );
+    }
+
+    // 2. Truy vấn 1 lần duy nhất toàn bộ SubTask + Task + Column + Assignee + Files của Board
+    const subTasks = await this.subTaskRepository
+      .createQueryBuilder('subTask')
+      .innerJoinAndSelect('subTask.task', 'task')
+      .innerJoin('task.column', 'column')
+      .addSelect(['column.id', 'column.title'])
+      .leftJoinAndSelect('subTask.assignee', 'assignee')
+      .leftJoinAndSelect('subTask.assignedBy', 'assignedBy')
+      .leftJoinAndSelect('subTask.files', 'file')
+      .leftJoinAndSelect('file.uploadedBy', 'uploadedBy')
+      .where('column.boardId = :boardId', { boardId })
+      .andWhere('task.deletedAt IS NULL')
+      .andWhere('column.deletedAt IS NULL')
+      .orderBy('column.position', 'ASC')
+      .addOrderBy('task.position', 'ASC')
+      .addOrderBy('subTask.position', 'ASC')
+      .addOrderBy('file.createdAt', 'ASC')
+      .getMany();
+
+    const now = Date.now();
+
+    // 3. Chuẩn hóa từng SubTask kèm ngữ cảnh Task & Column rõ ràng
+    const entries = subTasks.map((st) => {
+      const files = st.files ?? [];
+      const dueMs = st.dueDate ? new Date(st.dueDate).getTime() : null;
+      const isOverdue =
+        dueMs !== null && now >= dueMs && st.status !== SubTaskStatus.PASSED;
+
+      return {
+        id: st.id,
+        title: st.title,
+        status: st.status,
+        source: st.source,
+        position: st.position,
+        startDate: st.startDate ?? null,
+        dueDate: st.dueDate ?? null,
+        isOverdue,
+        task: {
+          id: st.task.id,
+          title: st.task.title,
+          columnId: st.task.columnId,
+          columnTitle: (st.task as any).column?.title ?? '',
+        },
+        assignee: st.assignee
+          ? {
+              id: st.assignee.id,
+              name: st.assignee.name,
+              email: st.assignee.email,
+              image: st.assignee.image,
+            }
+          : null,
+        assignedBy: st.assignedBy
+          ? {
+              id: st.assignedBy.id,
+              name: st.assignedBy.name,
+              email: st.assignedBy.email,
+            }
+          : null,
+        fileCount: files.length,
+        files,
+      };
+    });
+
+    // 4. Phân loại đúng các nhóm phục vụ đánh giá
+    const all = entries;
+    const required = entries.filter(
+      (e) => e.source === SubTaskSource.BOARD_REQUIRED,
+    );
+    const taskLeaderCreated = entries.filter(
+      (e) => e.source === SubTaskSource.TASK_LEADER,
+    );
+    const reviewRequested = entries.filter(
+      (e) => e.status === SubTaskStatus.REVIEW_REQUESTED,
+    );
+    const passed = entries.filter((e) => e.status === SubTaskStatus.PASSED);
+    const failed = entries.filter((e) => e.status === SubTaskStatus.FAILED);
+
+    // 5. Gom file minh chứng theo từng Task -> từng SubTask
+    const taskFileMap = new Map<
+      string,
+      {
+        taskId: string;
+        taskTitle: string;
+        columnTitle: string;
+        totalFiles: number;
+        subTasks: Array<{
+          subTaskId: string;
+          subTaskTitle: string;
+          status: SubTaskStatus;
+          source: SubTaskSource;
+          assigneeName: string | null;
+          files: (typeof entries)[number]['files'];
+        }>;
+      }
+    >();
+
+    let totalFiles = 0;
+
+    for (const item of entries) {
+      totalFiles += item.fileCount;
+      if (item.fileCount === 0) continue;
+
+      if (!taskFileMap.has(item.task.id)) {
+        taskFileMap.set(item.task.id, {
+          taskId: item.task.id,
+          taskTitle: item.task.title,
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+          columnTitle: item.task.columnTitle,
+          totalFiles: 0,
+          subTasks: [],
+        });
+      }
+
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+      const group = taskFileMap.get(item.task.id)!;
+      group.totalFiles += item.fileCount;
+      group.subTasks.push({
+        subTaskId: item.id,
+        subTaskTitle: item.title,
+        status: item.status,
+        source: item.source,
+        assigneeName: item.assignee?.name ?? null,
+        files: item.files,
+      });
+    }
+
+    return {
+      board: {
+        id: board.id,
+        title: board.title,
+        workspaceId: board.workspaceId,
+      },
+      counts: {
+        all: all.length,
+        required: required.length,
+        taskLeaderCreated: taskLeaderCreated.length,
+        reviewRequested: reviewRequested.length,
+        passed: passed.length,
+        failed: failed.length,
+        totalFiles,
+      },
+      buckets: {
+        all,
+        required,
+        taskLeaderCreated,
+        reviewRequested,
+        passed,
+        failed,
+      },
+      filesByTask: Array.from(taskFileMap.values()),
+    };
+  }
+
   /**
    * Lấy danh sách các Board theo workspaceId
    */
@@ -147,7 +325,7 @@ export class BoardService {
         columns: {
           position: 'ASC',
           tasks: {
-            position: 'ASC', // Sửa ở đây: lồng object thay vì dùng chuỗi 'columns.tasks'
+            position: 'ASC',
           },
         },
       },
@@ -172,8 +350,6 @@ export class BoardService {
             id: true,
             title: true,
             dueDate: true,
-            // Hoặc đếm qua relation _count nếu dùng Prisma/TypeORM
-
             members: {
               id: true,
               user: {
@@ -184,7 +360,7 @@ export class BoardService {
             labels: {
               id: true,
               title: true,
-              color: true, // Dùng làm vạch màu nhãn
+              color: true,
             },
           },
         },
@@ -231,7 +407,6 @@ export class BoardService {
 
     const now = new Date().getTime();
 
-    // --- SẮP XẾP VÀ DUYỆT CÁC COLUMN & TASK ---
     if (board.columns) {
       board.columns.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
 
@@ -240,24 +415,20 @@ export class BoardService {
           column.tasks.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
 
           for (const task of column.tasks) {
-            // Gán tiến độ (%)
             (task as any).progress = calculateDynamicProgress(
               task.startDate,
               task.dueDate,
             );
 
-            // Gán thời gian còn lại
             (task as any).timeRemaining = calculateTimeRemaining(
               task.startDate,
               task.dueDate,
             );
 
-            // --- KIỂM TRA NẾU TASK ĐÃ QUÁ HẠN ĐỂ GHI LOG ---
             if (task.dueDate) {
               const endTime = new Date(task.dueDate).getTime();
 
               if (now >= endTime && !task.isCompleted) {
-                // 1. Kiểm tra xem trong DB đã có log 'TASK_OVERDUE' của task này chưa
                 const existingLog = await this.activityLogRepository.findOne({
                   where: {
                     entityId: task.id,
@@ -265,7 +436,6 @@ export class BoardService {
                   },
                 });
 
-                // 2. Nếu chưa có thì mới tiến hành tạo log mới
                 if (!existingLog) {
                   this.activityLogService
                     .create(userId, {
@@ -298,11 +468,10 @@ export class BoardService {
   async update(id: string, updateBoardDto: UpdateBoardDto) {
     const { memberIds, leaderId, ...boardData } = updateBoardDto;
 
-    // 1. Tìm board hiện tại kèm theo danh sách thành viên cũ trong bảng board_members
     const board = await this.boardRepository.findOne({
       where: { id },
       relations: {
-        members: true, // Lấy các bản ghi trong bảng board_members
+        members: true,
       },
     });
 
@@ -310,22 +479,18 @@ export class BoardService {
       throw new NotFoundException('Không tìm thấy Board để cập nhật');
     }
 
-    // 2. Cập nhật các thông tin cơ bản của board (title, description, slug...)
     Object.assign(board, boardData);
     await this.boardRepository.save(board);
 
-    // 3. Xử lý đồng bộ danh sách thành viên (memberIds) và phân quyền leaderId
     if (memberIds && Array.isArray(memberIds)) {
       const existingMembers = board.members || [];
       const existingUserIds = existingMembers.map((m) => m.userId);
 
-      // A. Tìm các userId có trong cũ nhưng KHÔNG có trong danh sách mới -> Chuẩn bị XÓA
       const userIdsToRemove = existingUserIds.filter(
         (userId) => !memberIds.includes(userId),
       );
 
       if (userIdsToRemove.length > 0) {
-        // 🟢 KIỂM TRA: Nếu thành viên chuẩn bị xóa vẫn đang tham gia task nào đó trong board thì báo lỗi
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         const assignedTaskCount = await this.taskMemberRepository
           .createQueryBuilder('tm')
@@ -347,7 +512,6 @@ export class BoardService {
         });
       }
 
-      // B. Tìm các userId có trong danh sách mới nhưng CHƯA có trong cũ -> THÊM MỚI
       const userIdsToAdd = memberIds.filter(
         (userId) => !existingUserIds.includes(userId),
       );
@@ -366,7 +530,6 @@ export class BoardService {
         await this.boardMemberRepository.save(newBoardMembers);
       }
 
-      // C. Cập nhật lại role cho các thành viên vẫn ở lại (phòng trường hợp đổi Leader)
       for (const member of existingMembers) {
         if (!userIdsToRemove.includes(member.userId)) {
           const shouldBeLeader = member.userId === leaderId;
@@ -382,7 +545,6 @@ export class BoardService {
       }
     }
 
-    // 4. Trả về board sau khi đã cập nhật kèm thông tin thành viên và user mới nhất
     return this.boardRepository.findOne({
       where: { id },
       relations: {
@@ -394,12 +556,11 @@ export class BoardService {
   }
 
   async getListMemberProject(boardId: string) {
-    // 1. Kiểm tra board có tồn tại hay không và lấy luôn danh sách thành viên cùng thông tin user
     const board = await this.boardRepository.findOne({
       where: { id: boardId },
       relations: {
         members: {
-          user: true, // Lấy quan hệ user thông qua bảng trung gian board_members
+          user: true,
         },
       },
       select: {
@@ -418,24 +579,21 @@ export class BoardService {
       },
     });
 
-    // Nếu board không tồn tại, ném lỗi ngay từ đầu
     if (!board) {
       throw new NotFoundException(`Không tìm thấy Board với ID: ${boardId}`);
     }
 
-    // 2. Chuẩn hóa danh sách thành viên trả về
     const members = (board.members || []).map((bm) => ({
       memberId: bm.id,
       role: bm.role,
       ...bm.user,
     }));
 
-    // 3. Trả về thông tin kết quả kèm tổng số lượng
     return {
       boardId: board.id,
       boardTitle: board.title,
-      total: members.length, // Tổng số lượng thành viên trong board
-      members, // Danh sách chi tiết thông tin user và role
+      total: members.length,
+      members,
     };
   }
 
@@ -453,11 +611,11 @@ export class BoardService {
       where: {
         boardId,
         userId,
-        role: In([BoardMemberRole.OWNER, BoardMemberRole.BOARD_LEADER]), // Kiểm tra role thuộc ADMIN hoặc LEADER
+        role: In([BoardMemberRole.OWNER, BoardMemberRole.BOARD_LEADER]),
       },
     });
 
-    return !!member; // Trả về true nếu tìm thấy, false nếu không tìm thấy
+    return !!member;
   }
 
   async getUserInBoardMember(id: string) {
@@ -480,7 +638,6 @@ export class BoardService {
       now.getTime() + safeDays * 24 * 60 * 60 * 1000,
     );
 
-    // 1. Lấy các workspace mà user là OWNER hoặc LEADER của workspace
     const wsMembers = await this.workspaceMemberRepository
       .createQueryBuilder('wm')
       .where('wm.userId = :userId', { userId })
@@ -498,7 +655,6 @@ export class BoardService {
       new Set(wsMembers.map((wm) => wm.workspaceId)),
     );
 
-    // 2. Lấy các board mà user là OWNER hoặc BOARD_LEADER
     const boardMembers = await this.boardMemberRepository
       .createQueryBuilder('bm')
       .where('bm.userId = :userId', { userId })
@@ -518,7 +674,6 @@ export class BoardService {
       return [];
     }
 
-    // 3. Truy vấn các task ĐÃ QUÁ HẠN (dueDate <= now) hoặc SẮP ĐẾN HẠN (now < dueDate <= deadlineLimit)
     const qb = this.boardRepository
       .createQueryBuilder('board')
       .innerJoinAndSelect('board.workspace', 'workspace')
@@ -559,7 +714,6 @@ export class BoardService {
 
     const boards = await qb.getMany();
 
-    // 4. Chuẩn hóa danh sách task (bao gồm cả quá hạn & sắp đến hạn)
     const result = [];
     const nowMs = now.getTime();
 
@@ -658,7 +812,6 @@ export class BoardService {
       }
     }
 
-    // Sắp xếp task quá hạn lên trước (cũ nhất/trễ nhất trước), sau đó đến task sắp hết hạn gần nhất
     result.sort(
       // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
       (a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime(),

@@ -201,7 +201,7 @@ export class BoardJobService {
 
     // Xóa file trên Cloudinary trước khi xóa record DB
     for (const f of job.files || []) {
-      const publicId = this.extractPublicIdFromUrl(f.fileUrl);
+      const publicId = f.publicId || this.extractPublicIdFromUrl(f.fileUrl);
       if (publicId) {
         await this.cloudinaryService.deleteFile(publicId).catch(() => null);
       }
@@ -250,6 +250,8 @@ export class BoardJobService {
     const jobFile = this.boardJobFileRepository.create({
       boardJobId: job.id,
       fileName: file.originalname,
+      publicId:
+        uploaded.public_id ?? this.extractPublicIdFromUrl(uploaded.secure_url),
       fileUrl: uploaded.secure_url,
       fileSize: file.size,
       mimeType: file.mimetype,
@@ -288,7 +290,9 @@ export class BoardJobService {
       where: { id: existingFile.boardJob.boardId },
     });
 
-    const oldPublicId = this.extractPublicIdFromUrl(existingFile.fileUrl);
+    const oldPublicId =
+      existingFile.publicId ||
+      this.extractPublicIdFromUrl(existingFile.fileUrl);
 
     const uploaded = await this.cloudinaryService.uploadWithContext(file, {
       // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
@@ -300,6 +304,8 @@ export class BoardJobService {
     });
 
     existingFile.fileName = file.originalname;
+    existingFile.publicId =
+      uploaded.public_id ?? this.extractPublicIdFromUrl(uploaded.secure_url);
     existingFile.fileUrl = uploaded.secure_url;
     existingFile.fileSize = file.size;
     existingFile.mimeType = file.mimetype;
@@ -326,7 +332,9 @@ export class BoardJobService {
       throw new ForbiddenException('Bạn không có quyền xóa file này');
     }
 
-    const publicId = this.extractPublicIdFromUrl(existingFile.fileUrl);
+    const publicId =
+      existingFile.publicId ||
+      this.extractPublicIdFromUrl(existingFile.fileUrl);
     if (publicId) {
       await this.cloudinaryService.deleteFile(publicId).catch(() => null);
     }
@@ -336,7 +344,7 @@ export class BoardJobService {
   }
 
   /**
-   * Tách public_id từ secure_url của Cloudinary (nếu chưa lưu cột publicId riêng)
+   * Fallback tách public_id từ secure_url của Cloudinary khi bản ghi cũ chưa có publicId
    */
   private extractPublicIdFromUrl(url: string): string | null {
     if (!url) return null;

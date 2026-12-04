@@ -17,6 +17,9 @@ export class BoardJobFile extends BaseUuidEntity {
   @Column({ type: 'text' })
   fileName: string;
 
+  @Column({ name: 'public_id', type: 'text', nullable: true })
+  publicId: string | null;
+
   @Column({ type: 'text' })
   fileUrl: string;
 

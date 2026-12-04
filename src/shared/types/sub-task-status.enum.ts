@@ -1,0 +1,6 @@
+export enum SubTaskStatus {
+  PENDING = 'PENDING',
+  PASSED = 'PASSED',
+  FAILED = 'FAILED',
+  REVIEW_REQUESTED = 'REVIEW_REQUESTED',
+}

@@ -73,13 +73,6 @@ export class TaskService {
       savedTaskId = savedTask.id;
       savedTaskColumnId = savedTask.columnId;
 
-      const newMember = queryRunner.manager.create(TaskMember, {
-        taskId: savedTaskId,
-        userId: user.id,
-        role: TaskMemberRole.TASK_LEADER,
-      });
-      await queryRunner.manager.save(newMember);
-
       await queryRunner.commitTransaction();
     } catch (error) {
       await queryRunner.rollbackTransaction();

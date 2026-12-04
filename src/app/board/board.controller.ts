@@ -20,6 +20,7 @@ import { CurrentUser } from 'src/shared/decorators/current-user.decorator'; // D
 import { SessionAuthGuard } from 'src/core/guards/session-auth.guard';
 import { User } from '../user/entities/user.entity';
 import { WorkspaceService } from '../workspace/workspace.service';
+
 @UseGuards(SessionAuthGuard)
 @ApiTags('Boards')
 @ApiBearerAuth()
@@ -35,6 +36,7 @@ export class BoardController {
   create(@Body() createBoardDto: CreateBoardDto, @CurrentUser() user: User) {
     return this.boardService.create(createBoardDto, user.id);
   }
+
   @Get('approaching-overdue')
   @ApiOperation({
     summary:
@@ -47,11 +49,29 @@ export class BoardController {
     const parsedDays = days ? Number(days) : 3;
     return this.boardService.getApproachingOverdueTasks(user.id, parsedDays);
   }
-  // @Get(':workspaceId')
-  // @ApiOperation({ summary: 'Lấy danh sách Board theo Workspace ID' })
-  // findAllByWorkspace(@Param('workspaceId', ParseUUIDPipe) workspaceId: string) {
-  //   return this.boardService.findAllByWorkspace(workspaceId);
-  // }
+
+  @Get(':boardId/sub-tasks/evaluation')
+  @ApiOperation({
+    summary:
+      'Tổng hợp sub-task & file minh chứng theo Board để đánh giá (Tất cả, Bắt buộc, Do Task Leader tạo, Yêu cầu đánh giá, PASSED, FAILED)',
+  })
+  async getBoardSubTaskEvaluation(
+    @Param('boardId', ParseUUIDPipe) boardId: string,
+    @CurrentUser() user: User,
+  ) {
+    const isMemberBoard = await this.boardService.isCheckMemberBoard(
+      boardId,
+      user.id,
+    );
+
+    if (!isMemberBoard) {
+      throw new ForbiddenException(
+        'Bạn không phải là thành viên của board này nên không có quyền thực hiện thao tác.',
+      );
+    }
+
+    return this.boardService.getBoardSubTaskEvaluation(boardId, user.id);
+  }
 
   @Get(':boardId')
   @ApiOperation({ summary: 'Lấy chi tiết Board theo ID' })
@@ -91,6 +111,7 @@ export class BoardController {
     }
     return this.boardService.update(id, updateBoardDto);
   }
+
   @Get(':boardId/members')
   @ApiOperation({
     summary: 'Lấy danh sách và tổng số lượng thành viên trong Board',

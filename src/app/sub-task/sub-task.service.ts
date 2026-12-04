@@ -8,17 +8,23 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { SubTask, SubTaskSource } from './entities/sub-task.entity';
+import { SubTaskFile } from './entities/sub-task-file.entity';
 import { CreateSubTaskDto } from './dto/create-sub-task.dto';
 import { UpdateSubTaskDto } from './dto/update-sub-task.dto';
 import { Task } from 'src/app/task/entities/task.entity';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { SubTaskStatus } from 'src/shared/types/sub-task-status.enum';
 
 @Injectable()
 export class SubTaskService {
   constructor(
     @InjectRepository(SubTask)
     private readonly subTaskRepository: Repository<SubTask>,
+    @InjectRepository(SubTaskFile)
+    private readonly subTaskFileRepository: Repository<SubTaskFile>,
     @InjectRepository(Task)
     private readonly taskRepository: Repository<Task>,
+    private readonly cloudinaryService: CloudinaryService,
   ) {}
 
   private async getTaskWithAccess(
@@ -52,6 +58,34 @@ export class SubTaskService {
     }
 
     return task;
+  }
+
+  private async getSubTaskWithAccess(
+    subTaskId: string,
+    userId: string,
+  ): Promise<{ subTask: SubTask; task: Task }> {
+    const subTask = await this.subTaskRepository.findOne({
+      where: { id: subTaskId },
+      relations: {
+        files: true,
+      },
+    });
+
+    if (!subTask) {
+      throw new NotFoundException(`SubTask với ID ${subTaskId} không tồn tại.`);
+    }
+
+    const task = await this.getTaskWithAccess(subTask.taskId, userId);
+    return { subTask, task };
+  }
+
+  private detectResourceType(
+    mimeType?: string | null,
+  ): 'image' | 'raw' | 'video' | 'auto' {
+    if (!mimeType) return 'auto';
+    if (mimeType.startsWith('image/')) return 'image';
+    if (mimeType.startsWith('video/')) return 'video';
+    return 'raw';
   }
 
   private formatDuration(diffMs: number): {
@@ -139,8 +173,17 @@ export class SubTaskService {
         assignee: true,
         assignedBy: true,
         updatedBy: true,
+        reviewedBy: true,
+        files: {
+          uploadedBy: true,
+        },
       },
-      order: { position: 'ASC' },
+      order: {
+        position: 'ASC',
+        files: {
+          createdAt: 'ASC',
+        },
+      },
     });
 
     const now = Date.now();
@@ -162,10 +205,6 @@ export class SubTaskService {
 
     const position = lastSubTask ? Number(lastSubTask.position) + 1000 : 1000;
     const source = dto.source ?? SubTaskSource.TASK_LEADER;
-    const isRequired =
-      source === SubTaskSource.BOARD_REQUIRED
-        ? true
-        : (dto.isRequired ?? false);
 
     if (
       dto.startDate &&
@@ -177,17 +216,24 @@ export class SubTaskService {
       );
     }
 
+    const feedback =
+      (
+        dto as CreateSubTaskDto & { feedback?: string | null }
+      ).feedback?.trim() || null;
+
     const subTask = this.subTaskRepository.create({
       taskId: dto.taskId,
       title: dto.title,
-      completed: dto.completed ?? false,
-      isRequired,
+      status: dto.status ?? SubTaskStatus.PENDING,
       source,
       position,
       assigneeId: dto.assigneeId ?? null,
       assignedById: dto.assigneeId ? currentUserId : null,
       assignedAt: dto.assigneeId ? new Date() : null,
       updatedById: currentUserId,
+      feedback,
+      reviewedById: feedback ? currentUserId : null,
+      reviewedAt: feedback ? new Date() : null,
       startDate: dto.startDate ? new Date(dto.startDate) : null,
       dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
     });
@@ -195,23 +241,18 @@ export class SubTaskService {
     return await this.subTaskRepository.save(subTask);
   }
 
-  // Cập nhật subtask
+  // Cập nhật subtask & lời nhận xét
   async update(
     id: string,
     dto: UpdateSubTaskDto & {
       assigneeId?: string | null;
-      isRequired?: boolean;
       source?: SubTaskSource;
       position?: number;
+      feedback?: string | null;
     },
     currentUserId: string,
   ): Promise<SubTask> {
-    const subTask = await this.subTaskRepository.findOne({ where: { id } });
-    if (!subTask) {
-      throw new NotFoundException(`SubTask với ID ${id} không tồn tại.`);
-    }
-
-    await this.getTaskWithAccess(subTask.taskId, currentUserId);
+    const { subTask } = await this.getSubTaskWithAccess(id, currentUserId);
 
     if (dto.startDate !== undefined) {
       subTask.startDate = dto.startDate ? new Date(dto.startDate) : null;
@@ -222,17 +263,31 @@ export class SubTaskService {
     if (dto.title !== undefined) {
       subTask.title = dto.title;
     }
-    if (dto.completed !== undefined) {
-      subTask.completed = dto.completed;
+    if (dto.status !== undefined) {
+      subTask.status = dto.status;
     }
     if (dto.position !== undefined) {
       subTask.position = dto.position;
     }
-    if (dto.isRequired !== undefined) {
-      subTask.isRequired = dto.isRequired;
-    }
     if (dto.source !== undefined) {
       subTask.source = dto.source;
+    }
+
+    if (dto.feedback !== undefined) {
+      const normalizedFeedback = dto.feedback?.trim() || null;
+      const feedbackChanged = normalizedFeedback !== subTask.feedback;
+      subTask.feedback = normalizedFeedback;
+      if (feedbackChanged) {
+        subTask.reviewedById = normalizedFeedback ? currentUserId : null;
+        subTask.reviewedAt = normalizedFeedback ? new Date() : null;
+      }
+    } else if (
+      dto.status !== undefined &&
+      (dto.status === SubTaskStatus.PASSED ||
+        dto.status === SubTaskStatus.FAILED)
+    ) {
+      subTask.reviewedById = currentUserId;
+      subTask.reviewedAt = new Date();
     }
 
     if (dto.assigneeId !== undefined) {
@@ -259,25 +314,159 @@ export class SubTaskService {
     return await this.subTaskRepository.save(subTask);
   }
 
-  // Xóa subtask
+  // Xóa subtask và dọn các file liên quan trên Cloudinary
   async remove(
     id: string,
     currentUserId: string,
   ): Promise<{ message: string }> {
-    const subTask = await this.subTaskRepository.findOne({ where: { id } });
-    if (!subTask) {
-      throw new NotFoundException(`SubTask với ID ${id} không tồn tại.`);
-    }
+    const { subTask } = await this.getSubTaskWithAccess(id, currentUserId);
 
-    await this.getTaskWithAccess(subTask.taskId, currentUserId);
-
-    if (subTask.source === SubTaskSource.BOARD_REQUIRED && subTask.isRequired) {
+    if (subTask.source === SubTaskSource.BOARD_REQUIRED) {
       throw new ForbiddenException(
         'Không thể xóa công việc con bắt buộc của Board',
       );
     }
 
+    const files = subTask.files ?? [];
+    for (const file of files) {
+      if (file.publicId) {
+        await this.cloudinaryService.deleteFile(
+          file.publicId,
+          this.detectResourceType(file.mimeType),
+        );
+      }
+    }
+
     await this.subTaskRepository.remove(subTask);
     return { message: 'Xóa công việc con thành công' };
+  }
+
+  // Lấy danh sách file của một SubTask
+  async getFiles(
+    subTaskId: string,
+    currentUserId: string,
+  ): Promise<SubTaskFile[]> {
+    await this.getSubTaskWithAccess(subTaskId, currentUserId);
+
+    return this.subTaskFileRepository.find({
+      where: { subTaskId },
+      relations: {
+        uploadedBy: true,
+      },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  // Tải file minh chứng lên SubTask
+  async uploadFile(
+    subTaskId: string,
+    file: Express.Multer.File,
+    currentUserId: string,
+  ): Promise<SubTaskFile> {
+    if (!file) {
+      throw new BadRequestException('Vui lòng chọn file cần tải lên.');
+    }
+
+    const { subTask, task } = await this.getSubTaskWithAccess(
+      subTaskId,
+      currentUserId,
+    );
+
+    const uploaded = await this.cloudinaryService.uploadWithContext(
+      file,
+      {
+        workspaceId: task.column?.board?.workspaceId,
+        boardId: task.column?.boardId,
+        taskId: subTask.taskId,
+        subTaskId: subTask.id,
+        scope: 'sub-task-file',
+      },
+      this.detectResourceType(file.mimetype),
+    );
+
+    const fileRecord = this.subTaskFileRepository.create({
+      subTaskId: subTask.id,
+      fileName: file.originalname,
+      fileUrl: uploaded.secure_url,
+      publicId: uploaded.public_id,
+      fileSize: file.size ?? null,
+      mimeType: file.mimetype ?? null,
+      uploadedById: currentUserId,
+    });
+
+    return await this.subTaskFileRepository.save(fileRecord);
+  }
+
+  // Thay thế file cũ bằng file mới
+  async replaceFile(
+    fileId: string,
+    file: Express.Multer.File,
+    currentUserId: string,
+  ): Promise<SubTaskFile> {
+    if (!file) {
+      throw new BadRequestException('Vui lòng chọn file mới để thay thế.');
+    }
+
+    const existingFile = await this.subTaskFileRepository.findOne({
+      where: { id: fileId },
+    });
+
+    if (!existingFile) {
+      throw new NotFoundException(`File với ID ${fileId} không tồn tại.`);
+    }
+
+    const { subTask, task } = await this.getSubTaskWithAccess(
+      existingFile.subTaskId,
+      currentUserId,
+    );
+
+    const uploaded = await this.cloudinaryService.uploadWithContext(
+      file,
+      {
+        workspaceId: task.column?.board?.workspaceId,
+        boardId: task.column?.boardId,
+        taskId: subTask.taskId,
+        subTaskId: subTask.id,
+        scope: 'sub-task-file',
+        replacePublicId: existingFile.publicId,
+        replaceResourceType: this.detectResourceType(existingFile.mimeType),
+      },
+      this.detectResourceType(file.mimetype),
+    );
+
+    existingFile.fileName = file.originalname;
+    existingFile.fileUrl = uploaded.secure_url;
+    existingFile.publicId = uploaded.public_id;
+    existingFile.fileSize = file.size ?? null;
+    existingFile.mimeType = file.mimetype ?? null;
+    existingFile.uploadedById = currentUserId;
+
+    return await this.subTaskFileRepository.save(existingFile);
+  }
+
+  // Xóa một file của SubTask
+  async deleteFile(
+    fileId: string,
+    currentUserId: string,
+  ): Promise<{ success: boolean; message: string }> {
+    const existingFile = await this.subTaskFileRepository.findOne({
+      where: { id: fileId },
+    });
+
+    if (!existingFile) {
+      throw new NotFoundException(`File với ID ${fileId} không tồn tại.`);
+    }
+
+    await this.getSubTaskWithAccess(existingFile.subTaskId, currentUserId);
+
+    if (existingFile.publicId) {
+      await this.cloudinaryService.deleteFile(
+        existingFile.publicId,
+        this.detectResourceType(existingFile.mimeType),
+      );
+    }
+
+    await this.subTaskFileRepository.remove(existingFile);
+    return { success: true, message: 'Đã xóa file minh chứng thành công' };
   }
 }

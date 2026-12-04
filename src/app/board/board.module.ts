@@ -11,6 +11,7 @@ import { WorkspaceModule } from '../workspace/workspace.module';
 import { ActivityLogModule } from '../activity-log/activity-log.module';
 import { ActivityLog } from '../activity-log/entities/activity-log.entity';
 import { WorkspaceMember } from '../workspace/entities/workspace-member.entity';
+import { SubTask } from '../sub-task/entities/sub-task.entity';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { WorkspaceMember } from '../workspace/entities/workspace-member.entity';
       TaskMember,
       ActivityLog,
       WorkspaceMember,
+      SubTask,
     ]),
     WorkspaceModule,
     ActivityLogModule,
