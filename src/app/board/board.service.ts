@@ -180,7 +180,7 @@ export class BoardService {
       .andWhere('column.deletedAt IS NULL')
       .orderBy('column.position', 'ASC')
       .addOrderBy('task.position', 'ASC')
-      .addOrderBy('subTask.position', 'ASC')
+
       .addOrderBy('file.createdAt', 'ASC')
       .getMany();
 
