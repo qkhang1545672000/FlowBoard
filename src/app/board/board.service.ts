@@ -2,6 +2,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -22,6 +23,7 @@ import { ActivityLogService } from '../activity-log/activity-log.service';
 import { ActivityLog } from '../activity-log/entities/activity-log.entity';
 import { SubTaskStatus } from 'src/shared/types/sub-task-status.enum';
 import { SubTask, SubTaskSource } from '../sub-task/entities/sub-task.entity';
+import { WorkspaceService } from '../workspace/workspace.service';
 
 @Injectable()
 export class BoardService {
@@ -40,6 +42,8 @@ export class BoardService {
     private readonly workspaceMemberRepository: Repository<WorkspaceMember>,
     private readonly dataSource: DataSource,
     private readonly activityLogService: ActivityLogService,
+
+    private readonly workspaceService: WorkspaceService,
   ) {}
 
   /**
@@ -194,7 +198,7 @@ export class BoardService {
         title: st.title,
         status: st.status,
         source: st.source,
-        position: st.position,
+
         startDate: st.startDate ?? null,
         dueDate: st.dueDate ?? null,
         isOverdue,
@@ -398,10 +402,23 @@ export class BoardService {
         },
       },
     });
-
+    console.log('dddxsssssss', board);
     if (!board) {
       throw new NotFoundException(
         'Board không tồn tại hoặc bạn không có quyền truy cập',
+      );
+    }
+    const isCheckWorkspaceOwnerOrLeader =
+      await this.workspaceService.checkIsOwnOrLeaderWorkspace(
+        board.workspace.id,
+        userId,
+      );
+    const isCheckMemberBoards = await this.isCheckMemberBoard(boardId, userId);
+    const isPermission = isCheckWorkspaceOwnerOrLeader || isCheckMemberBoards;
+
+    if (!isPermission) {
+      throw new ForbiddenException(
+        'Bạn không phải là thành viên của board này nên không có quyền thực hiện thao tác.',
       );
     }
 

@@ -18,7 +18,7 @@ export enum SubTaskSource {
 }
 
 @Entity('sub_tasks')
-@Index(['taskId', 'position'])
+@Index(['taskId', 'updatedAt'])
 export class SubTask extends BaseUuidEntity {
   @Column({ name: 'task_id', type: 'uuid' })
   taskId: string;
@@ -80,9 +80,6 @@ export class SubTask extends BaseUuidEntity {
 
   @Column({ name: 'reviewed_at', type: 'timestamptz', nullable: true })
   reviewedAt: Date | null;
-
-  @Column({ name: 'position', type: 'float', default: 1000 })
-  position: number;
 
   @Index()
   @Column({ name: 'assignee_id', type: 'uuid', nullable: true })

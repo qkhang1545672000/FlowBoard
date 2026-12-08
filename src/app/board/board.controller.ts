@@ -79,16 +79,8 @@ export class BoardController {
     @Param('boardId', ParseUUIDPipe) boardId: string,
     @CurrentUser() user: User, // Lấy userId từ Session/JWT
   ) {
-    const isCheckMemberBoard = await this.boardService.isCheckMemberBoard(
-      boardId,
-      user.id,
-    );
+    // kiểm tra quyền owner
 
-    if (!isCheckMemberBoard) {
-      throw new ForbiddenException(
-        'Bạn không phải là thành viên của board này nên không có quyền thực hiện thao tác.',
-      );
-    }
     return this.boardService.findBoardByID(boardId, user.id);
   }
 

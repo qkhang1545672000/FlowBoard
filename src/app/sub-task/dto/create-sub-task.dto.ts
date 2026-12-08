@@ -52,9 +52,4 @@ export class CreateSubTaskDto {
   @IsISO8601()
   @IsOptional()
   dueDate?: string | null;
-
-  @ApiPropertyOptional({ description: 'Thứ tự sắp xếp công việc con' })
-  @IsNumber()
-  @IsOptional()
-  position?: number;
 }

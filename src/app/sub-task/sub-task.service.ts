@@ -179,7 +179,7 @@ export class SubTaskService {
         },
       },
       order: {
-        position: 'ASC',
+        updatedAt: 'DESC',
         files: {
           createdAt: 'ASC',
         },
@@ -198,12 +198,6 @@ export class SubTaskService {
   async create(dto: CreateSubTaskDto, currentUserId: string): Promise<SubTask> {
     await this.getTaskWithAccess(dto.taskId, currentUserId);
 
-    const lastSubTask = await this.subTaskRepository.findOne({
-      where: { taskId: dto.taskId },
-      order: { position: 'DESC' },
-    });
-
-    const position = lastSubTask ? Number(lastSubTask.position) + 1000 : 1000;
     const source = dto.source ?? SubTaskSource.TASK_LEADER;
 
     if (
@@ -226,7 +220,6 @@ export class SubTaskService {
       title: dto.title,
       status: dto.status ?? SubTaskStatus.PENDING,
       source,
-      position,
       assigneeId: dto.assigneeId ?? null,
       assignedById: dto.assigneeId ? currentUserId : null,
       assignedAt: dto.assigneeId ? new Date() : null,
@@ -266,9 +259,7 @@ export class SubTaskService {
     if (dto.status !== undefined) {
       subTask.status = dto.status;
     }
-    if (dto.position !== undefined) {
-      subTask.position = dto.position;
-    }
+
     if (dto.source !== undefined) {
       subTask.source = dto.source;
     }

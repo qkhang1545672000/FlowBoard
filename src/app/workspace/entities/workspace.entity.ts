@@ -14,9 +14,6 @@ export class Workspace extends BaseUuidEntity {
   @Column({ type: 'text', nullable: true })
   description: string | null;
 
-  @Column({ type: 'text', nullable: true })
-  logo: string | null;
-
   @Column({ type: 'timestamptz', nullable: true })
   startDate: Date | null;
 

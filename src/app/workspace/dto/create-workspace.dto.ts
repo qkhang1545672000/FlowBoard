@@ -22,11 +22,6 @@ export class CreateWorkspaceDto {
   @IsOptional()
   description?: string;
 
-  @ApiProperty({ required: false })
-  @IsString()
-  @IsOptional()
-  logo?: string;
-
   @ApiPropertyOptional({ description: 'Thời gian bắt đầu' })
   @IsOptional()
   @IsDateString()
