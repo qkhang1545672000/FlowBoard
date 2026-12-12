@@ -56,6 +56,14 @@ export class CreateBoardDto {
   @IsOptional()
   leaderId?: string | null;
 
+  @ApiPropertyOptional({
+    example: 'wsm_01a0e0d6-c572-70de-ab65-64358aa9ac6d',
+    description: 'WorkspaceMember ID được chọn làm Leader (chủ sở hữu)',
+  })
+  @IsString()
+  @IsOptional()
+  ownerId?: string | null;
+
   @ApiPropertyOptional({ description: 'Thời gian bắt đầu' })
   @IsOptional()
   @IsDateString()

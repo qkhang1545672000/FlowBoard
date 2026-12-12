@@ -24,6 +24,7 @@ import { ActivityLog } from '../activity-log/entities/activity-log.entity';
 import { SubTaskStatus } from 'src/shared/types/sub-task-status.enum';
 import { SubTask, SubTaskSource } from '../sub-task/entities/sub-task.entity';
 import { WorkspaceService } from '../workspace/workspace.service';
+import { WorkspaceRole } from 'src/shared/types/workspace-role.enum';
 
 @Injectable()
 export class BoardService {
@@ -63,7 +64,31 @@ export class BoardService {
     await queryRunner.startTransaction();
 
     try {
-      // 0. Kiểm tra xem slug đã tồn tại trong workspace này chưa (hoặc toàn hệ thống tùy cấu trúc của bạn)
+      // 0. Kiểm tra quyền tạo Board: chỉ Workspace Owner hoặc Workspace Leader mới được phép tạo
+      const creatorWsMember = await queryRunner.manager.findOne(
+        WorkspaceMember,
+        {
+          where: {
+            workspaceId: createBoardDto.workspaceId,
+            userId: currentUserId,
+          },
+        },
+      );
+
+      const allowedCreatorRoles = [
+        WorkspaceRole.OWNER,
+        WorkspaceRole.LEADER_WORKSPACE,
+      ];
+      if (
+        !creatorWsMember ||
+        !allowedCreatorRoles.includes(creatorWsMember.role)
+      ) {
+        throw new ForbiddenException(
+          'Chỉ Workspace Owner hoặc Workspace Leader mới có quyền tạo Board',
+        );
+      }
+
+      // Kiểm tra slug đã tồn tại trong workspace này chưa
       const existingBoard = await queryRunner.manager.findOne(Board, {
         where: {
           slug: createBoardDto.slug,
@@ -81,42 +106,85 @@ export class BoardService {
         description: createBoardDto.description,
         workspaceId: createBoardDto.workspaceId,
         slug: createBoardDto.slug,
+        ...(createBoardDto.startDate && {
+          startDate: new Date(createBoardDto.startDate),
+        }),
+        ...(createBoardDto.dueDate && {
+          dueDate: new Date(createBoardDto.dueDate),
+        }),
       });
       const savedBoard = await queryRunner.manager.save(board);
 
-      // 2. Lấy danh sách ID từ DTO và lọc trùng lặp
-      const memberIdsInput = createBoardDto.memberIds || [];
-      const uniqueMemberIds = Array.from(new Set(memberIdsInput));
+      // 2. Gom toàn bộ ID cần tra cứu trong Workspace (memberIds + ownerId + leaderId) để quy đổi chuẩn về userId
+      const rawCandidateIds = [
+        ...(createBoardDto.memberIds || []),
+        ...(createBoardDto.ownerId ? [createBoardDto.ownerId] : []),
+        ...(createBoardDto.leaderId ? [createBoardDto.leaderId] : []),
+      ];
+      const uniqueCandidateIds = Array.from(new Set(rawCandidateIds));
 
-      // 3. Tìm WorkspaceMember khớp với WorkspaceMember.id HOẶC WorkspaceMember.userId
       let workspaceMembers: WorkspaceMember[] = [];
-
-      if (uniqueMemberIds.length > 0) {
+      if (uniqueCandidateIds.length > 0) {
         workspaceMembers = await queryRunner.manager.find(WorkspaceMember, {
-          where: [{ id: In(uniqueMemberIds) }, { userId: In(uniqueMemberIds) }],
+          where: [
+            {
+              id: In(uniqueCandidateIds),
+              workspaceId: createBoardDto.workspaceId,
+            },
+            {
+              userId: In(uniqueCandidateIds),
+              workspaceId: createBoardDto.workspaceId,
+            },
+          ],
         });
       }
 
-      // 4. Dùng Map<userId, role> để loại bỏ hoàn toàn trùng lặp userId
-      const userRoleMap = new Map<string, BoardMemberRole>();
-
-      // Ánh xạ các thành viên tìm được trong Workspace
+      // Tập hợp userId thuộc danh sách thành viên được chọn tham gia Board
+      const selectedMemberIds = new Set(createBoardDto.memberIds || []);
+      const selectedMemberUserIds = new Set<string>();
       for (const wsMember of workspaceMembers) {
-        const isLeader =
-          createBoardDto.leaderId &&
-          (wsMember.id === createBoardDto.leaderId ||
-            wsMember.userId === createBoardDto.leaderId);
-
-        const role = isLeader
-          ? BoardMemberRole.BOARD_LEADER
-          : BoardMemberRole.BOARD_MEMBER;
-        userRoleMap.set(wsMember.userId, role);
+        if (
+          selectedMemberIds.has(wsMember.id) ||
+          selectedMemberIds.has(wsMember.userId)
+        ) {
+          selectedMemberUserIds.add(wsMember.userId);
+        }
       }
 
-      // Luôn đảm bảo Người tạo (currentUserId) có mặt và mang quyền OWNER
-      userRoleMap.set(currentUserId, BoardMemberRole.OWNER);
+      // 3. Quy đổi ownerId (do FE gửi, mặc định fallback về currentUserId) và leaderId về userId chuẩn
+      const rawOwnerId = createBoardDto.ownerId || currentUserId;
+      const matchedOwner = workspaceMembers.find(
+        (m) => m.id === rawOwnerId || m.userId === rawOwnerId,
+      );
+      const ownerUserId = matchedOwner?.userId ?? rawOwnerId;
 
-      // 5. Chuyển Map thành danh sách Entity BoardMember
+      // Nếu FE không chọn leader khác thì coi leader trùng với ownerUserId
+      const rawLeaderId = createBoardDto.leaderId || ownerUserId;
+      const matchedLeader = workspaceMembers.find(
+        (m) => m.id === rawLeaderId || m.userId === rawLeaderId,
+      );
+      const leaderUserId = matchedLeader?.userId ?? rawLeaderId;
+
+      const isSameOwnerAndLeader = ownerUserId === leaderUserId;
+
+      // 4. Phân bổ vai trò trong Board bằng Map<userId, BoardMemberRole>
+      const userRoleMap = new Map<string, BoardMemberRole>();
+
+      // Gán BOARD_MEMBER cho các thành viên được chọn tham gia Board
+      for (const userId of selectedMemberUserIds) {
+        userRoleMap.set(userId, BoardMemberRole.BOARD_MEMBER);
+      }
+
+      // Nếu owner và leader là 2 người khác nhau: gán BOARD_LEADER cho leaderUserId
+      // Nếu owner === leader: không gán BOARD_LEADER riêng vì người này sẽ là OWNER
+      if (!isSameOwnerAndLeader && leaderUserId) {
+        userRoleMap.set(leaderUserId, BoardMemberRole.BOARD_LEADER);
+      }
+
+      // Mặc định ownerUserId luôn mang vai trò OWNER (nếu owner === leader thì vẫn là OWNER)
+      userRoleMap.set(ownerUserId, BoardMemberRole.OWNER);
+
+      // 5. Chuyển Map thành danh sách Entity BoardMember và lưu vào DB
       const boardMembersToSave = Array.from(userRoleMap.entries()).map(
         ([userId, role]) =>
           queryRunner.manager.create(BoardMember, {
@@ -126,7 +194,6 @@ export class BoardService {
           }),
       );
 
-      // 6. Lưu tất cả thành viên vào DB
       if (boardMembersToSave.length > 0) {
         await queryRunner.manager.save(BoardMember, boardMembersToSave);
       }
@@ -165,7 +232,7 @@ export class BoardService {
       );
     }
 
-    // 2. Truy vấn 1 lần duy nhất toàn bộ SubTask + Task + Column + Assignee + Files của Board
+    // 2. Truy vấn 1 lần duy nhất toàn bộ SubTask + Task + Column + Assignee + ReviewedBy + Files của Board
     const subTasks = await this.subTaskRepository
       .createQueryBuilder('subTask')
       .innerJoinAndSelect('subTask.task', 'task')
@@ -173,6 +240,7 @@ export class BoardService {
       .addSelect(['column.id', 'column.title'])
       .leftJoinAndSelect('subTask.assignee', 'assignee')
       .leftJoinAndSelect('subTask.assignedBy', 'assignedBy')
+      .leftJoinAndSelect('subTask.reviewedBy', 'reviewedBy')
       .leftJoinAndSelect('subTask.files', 'file')
       .leftJoinAndSelect('file.uploadedBy', 'uploadedBy')
       .where('column.boardId = :boardId', { boardId })
@@ -180,13 +248,13 @@ export class BoardService {
       .andWhere('column.deletedAt IS NULL')
       .orderBy('column.position', 'ASC')
       .addOrderBy('task.position', 'ASC')
-
+      .addOrderBy('subTask.updatedAt', 'DESC')
       .addOrderBy('file.createdAt', 'ASC')
       .getMany();
 
     const now = Date.now();
 
-    // 3. Chuẩn hóa từng SubTask kèm ngữ cảnh Task & Column rõ ràng
+    // 3. Chuẩn hóa từng SubTask kèm ngữ cảnh Task, Column và lời nhận xét hiện có
     const entries = subTasks.map((st) => {
       const files = st.files ?? [];
       const dueMs = st.dueDate ? new Date(st.dueDate).getTime() : null;
@@ -198,7 +266,8 @@ export class BoardService {
         title: st.title,
         status: st.status,
         source: st.source,
-
+        feedback: st.feedback ?? null,
+        reviewedAt: st.reviewedAt ?? null,
         startDate: st.startDate ?? null,
         dueDate: st.dueDate ?? null,
         isOverdue,
@@ -206,7 +275,8 @@ export class BoardService {
           id: st.task.id,
           title: st.task.title,
           columnId: st.task.columnId,
-          columnTitle: (st.task as any).column?.title ?? '',
+          columnTitle:
+            (st.task as { column?: { title?: string } }).column?.title ?? '',
         },
         assignee: st.assignee
           ? {
@@ -221,6 +291,13 @@ export class BoardService {
               id: st.assignedBy.id,
               name: st.assignedBy.name,
               email: st.assignedBy.email,
+            }
+          : null,
+        reviewedBy: st.reviewedBy
+          ? {
+              id: st.reviewedBy.id,
+              name: st.reviewedBy.name,
+              email: st.reviewedBy.email,
             }
           : null,
         fileCount: files.length,
@@ -255,6 +332,13 @@ export class BoardService {
           subTaskTitle: string;
           status: SubTaskStatus;
           source: SubTaskSource;
+          feedback: string | null;
+          reviewedAt: Date | null;
+          reviewedBy: {
+            id: string;
+            name: string;
+            email: string;
+          } | null;
           assigneeName: string | null;
           files: (typeof entries)[number]['files'];
         }>;
@@ -271,14 +355,12 @@ export class BoardService {
         taskFileMap.set(item.task.id, {
           taskId: item.task.id,
           taskTitle: item.task.title,
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
           columnTitle: item.task.columnTitle,
           totalFiles: 0,
           subTasks: [],
         });
       }
 
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
       const group = taskFileMap.get(item.task.id)!;
       group.totalFiles += item.fileCount;
       group.subTasks.push({
@@ -286,6 +368,9 @@ export class BoardService {
         subTaskTitle: item.title,
         status: item.status,
         source: item.source,
+        feedback: item.feedback,
+        reviewedAt: item.reviewedAt,
+        reviewedBy: item.reviewedBy,
         assigneeName: item.assignee?.name ?? null,
         files: item.files,
       });
@@ -402,7 +487,7 @@ export class BoardService {
         },
       },
     });
-    console.log('dddxsssssss', board);
+
     if (!board) {
       throw new NotFoundException(
         'Board không tồn tại hoặc bạn không có quyền truy cập',
