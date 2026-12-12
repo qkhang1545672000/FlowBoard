@@ -568,7 +568,7 @@ export class BoardService {
    * Cập nhật thông tin Board
    */
   async update(id: string, updateBoardDto: UpdateBoardDto) {
-    const { memberIds, leaderId, ...boardData } = updateBoardDto;
+    const { memberIds, leaderId, ownerId, ...boardData } = updateBoardDto;
 
     const board = await this.boardRepository.findOne({
       where: { id },
@@ -581,15 +581,35 @@ export class BoardService {
       throw new NotFoundException('Không tìm thấy Board để cập nhật');
     }
 
+    // Xác định owner hiện tại của board (ưu tiên ownerId gửi lên nếu có, nếu không giữ owner cũ trên board)
+    const currentOwnerId = ownerId;
+
     Object.assign(board, boardData);
     await this.boardRepository.save(board);
 
+    const resolveMemberRole = (userId: string): BoardMemberRole => {
+      // Nếu vừa là owner hiện tại vừa được chọn làm leader -> ưu tiên giữ vai trò OWNER
+      if (currentOwnerId && userId === currentOwnerId) {
+        return BoardMemberRole.OWNER;
+      }
+      if (leaderId && userId === leaderId) {
+        return BoardMemberRole.BOARD_LEADER;
+      }
+      return BoardMemberRole.BOARD_MEMBER;
+    };
+
     if (memberIds && Array.isArray(memberIds)) {
+      // Đảm bảo owner hiện tại luôn nằm trong danh sách thành viên nếu memberIds được truyền lên
+      const effectiveMemberIds =
+        currentOwnerId && !memberIds.includes(currentOwnerId)
+          ? [currentOwnerId, ...memberIds]
+          : memberIds;
+
       const existingMembers = board.members || [];
       const existingUserIds = existingMembers.map((m) => m.userId);
 
       const userIdsToRemove = existingUserIds.filter(
-        (userId) => !memberIds.includes(userId),
+        (userId) => !effectiveMemberIds.includes(userId),
       );
 
       if (userIdsToRemove.length > 0) {
@@ -614,19 +634,16 @@ export class BoardService {
         });
       }
 
-      const userIdsToAdd = memberIds.filter(
+      const userIdsToAdd = effectiveMemberIds.filter(
         (userId) => !existingUserIds.includes(userId),
       );
 
       if (userIdsToAdd.length > 0) {
         const newBoardMembers = userIdsToAdd.map((userId) => {
-          const isLeader = userId === leaderId;
           return this.boardMemberRepository.create({
             boardId: id,
             userId: userId,
-            role: isLeader
-              ? BoardMemberRole.BOARD_LEADER
-              : BoardMemberRole.BOARD_MEMBER,
+            role: resolveMemberRole(userId),
           });
         });
         await this.boardMemberRepository.save(newBoardMembers);
@@ -634,10 +651,7 @@ export class BoardService {
 
       for (const member of existingMembers) {
         if (!userIdsToRemove.includes(member.userId)) {
-          const shouldBeLeader = member.userId === leaderId;
-          const targetRole = shouldBeLeader
-            ? BoardMemberRole.BOARD_LEADER
-            : BoardMemberRole.BOARD_MEMBER;
+          const targetRole = resolveMemberRole(member.userId);
 
           if (member.role !== targetRole) {
             member.role = targetRole;
