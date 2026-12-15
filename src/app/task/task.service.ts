@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   InternalServerErrorException,
   Logger,
@@ -18,6 +19,8 @@ import { User } from '../user/entities/user.entity';
 import { TaskMember } from './entities/task-member.entity';
 import { TaskMemberRole } from 'src/shared/types/TaskMemberRole.enum';
 import { ActivityLogService } from '../activity-log/activity-log.service';
+import { SubTask } from '../sub-task/entities/sub-task.entity';
+import { SubTaskStatus } from 'src/shared/types/sub-task-status.enum';
 
 @Injectable()
 export class TaskService {
@@ -30,6 +33,9 @@ export class TaskService {
     private readonly columnRepository: Repository<ColumnEntity>,
     @InjectRepository(TaskMember)
     private readonly taskMemberRepository: Repository<TaskMember>,
+
+    @InjectRepository(SubTask)
+    private readonly subTaskRepository: Repository<SubTask>,
 
     private readonly boardService: BoardService,
     private readonly activityLogService: ActivityLogService,
@@ -262,6 +268,35 @@ export class TaskService {
     user?: User,
   ): Promise<Task> {
     const task = await this.findOne(id);
+
+    if (updateTaskDto.isCompleted === true) {
+      const subTasks =
+        task.subTasks ??
+        (await this.subTaskRepository.find({
+          where: { taskId: task.id },
+          select: {
+            id: true,
+            status: true,
+            title: true,
+          },
+        }));
+
+      if (subTasks.length > 0) {
+        const unpassedSubTasks = subTasks.filter(
+          (subTask) => subTask.status !== SubTaskStatus.PASSED,
+        );
+
+        if (unpassedSubTasks.length > 0) {
+          const pendingTitles = unpassedSubTasks
+            .map((st) => st.title)
+            .join(', ');
+
+          throw new BadRequestException(
+            `Không thể hoàn thành công việc vì còn ${unpassedSubTasks.length} công việc con chưa đạt (PASSED): ${pendingTitles}`,
+          );
+        }
+      }
+    }
 
     const { labelIds, dueDate, ...updateData } = updateTaskDto;
 

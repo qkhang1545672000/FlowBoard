@@ -25,15 +25,17 @@ import { BoardJobService } from './board-job.service';
 import { CreateBoardJobDto } from './dto/create-board-job.dto';
 import { UpdateBoardJobDto } from './dto/update-board-job.dto';
 import { ReviewBoardJobDto } from './dto/review-board-job.dto';
+import { RequireBoardOwnerOrLeader } from 'src/shared/decorators/require-board-owner-or-leader.decorator';
+import { RequireWorkspaceOwnerOrLeader } from 'src/shared/decorators/require-workspace-owner-or-leader.decorator';
 
 @UseGuards(SessionAuthGuard)
 @ApiTags('Board Jobs')
 @ApiBearerAuth()
-@Controller()
+@Controller('board-jobs')
 export class BoardJobController {
   constructor(private readonly boardJobService: BoardJobService) {}
 
-  @Post('boards/:boardId/jobs')
+  @Post(':boardId/jobs')
   @ApiOperation({ summary: 'Tạo hạng mục kiểm tra / công việc cho Board' })
   create(
     @Param('boardId', ParseUUIDPipe) boardId: string,
@@ -42,7 +44,9 @@ export class BoardJobController {
   ) {
     return this.boardJobService.create(boardId, dto, user.id);
   }
-  @Get('workspaces/:workspaceId/jobs')
+  @Get('w/:workspaceId/jobs')
+  @UseGuards(SessionAuthGuard)
+  @RequireWorkspaceOwnerOrLeader({ from: 'params', field: 'workspaceId' })
   @ApiOperation({
     summary:
       'Lấy toàn bộ BoardJob kèm file và thông tin Board theo Workspace ID',
@@ -53,7 +57,8 @@ export class BoardJobController {
   ) {
     return this.boardJobService.findAllByWorkspace(workspaceId, user.id);
   }
-  @Get('boards/:boardId/jobs')
+  @Get('file/:boardId/jobs')
+  @RequireBoardOwnerOrLeader({ from: 'params', field: 'boardId' })
   @ApiOperation({ summary: 'Lấy danh sách BoardJob kèm file theo Board ID' })
   findAllByBoard(
     @Param('boardId', ParseUUIDPipe) boardId: string,
@@ -62,7 +67,7 @@ export class BoardJobController {
     return this.boardJobService.findAllByBoard(boardId, user.id);
   }
 
-  @Patch('board-jobs/:jobId')
+  @Patch(':jobId')
   @ApiOperation({ summary: 'Cập nhật thông tin / thời gian BoardJob' })
   update(
     @Param('jobId', ParseUUIDPipe) jobId: string,
@@ -72,7 +77,7 @@ export class BoardJobController {
     return this.boardJobService.update(jobId, dto, user.id);
   }
 
-  @Patch('board-jobs/:jobId/review')
+  @Patch(':jobId/review')
   @ApiOperation({ summary: 'Đánh giá Đạt / Chưa đạt cho BoardJob' })
   review(
     @Param('jobId', ParseUUIDPipe) jobId: string,
@@ -82,7 +87,7 @@ export class BoardJobController {
     return this.boardJobService.review(jobId, dto, user.id);
   }
 
-  @Delete('board-jobs/:jobId')
+  @Delete(':jobId')
   @ApiOperation({ summary: 'Xóa BoardJob và các file liên quan' })
   remove(
     @Param('jobId', ParseUUIDPipe) jobId: string,
@@ -91,7 +96,7 @@ export class BoardJobController {
     return this.boardJobService.remove(jobId, user.id);
   }
 
-  @Post('board-jobs/:jobId/files')
+  @Post(':jobId/files')
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Tải file minh chứng lên BoardJob' })
   @UseInterceptors(FileInterceptor('file'))
@@ -103,7 +108,7 @@ export class BoardJobController {
     return this.boardJobService.uploadFile(jobId, file, user.id);
   }
 
-  @Patch('board-job-files/:fileId')
+  @Patch('files/:fileId')
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Thay thế file cũ bằng file mới trên Cloudinary' })
   @UseInterceptors(FileInterceptor('file'))
@@ -115,7 +120,7 @@ export class BoardJobController {
     return this.boardJobService.replaceFile(fileId, file, user.id);
   }
 
-  @Delete('board-job-files/:fileId')
+  @Delete('files/:fileId')
   @ApiOperation({ summary: 'Xóa một file của BoardJob' })
   deleteFile(
     @Param('fileId', ParseUUIDPipe) fileId: string,

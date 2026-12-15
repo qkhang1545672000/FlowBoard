@@ -20,6 +20,8 @@ import { CurrentUser } from 'src/shared/decorators/current-user.decorator'; // D
 import { SessionAuthGuard } from 'src/core/guards/session-auth.guard';
 import { User } from '../user/entities/user.entity';
 import { WorkspaceService } from '../workspace/workspace.service';
+import { RequireWorkspaceOwnerOrLeader } from 'src/shared/decorators/require-workspace-owner-or-leader.decorator';
+import { RequireBoardOwnerOrLeader } from 'src/shared/decorators/require-board-owner-or-leader.decorator';
 
 @UseGuards(SessionAuthGuard)
 @ApiTags('Boards')
@@ -33,6 +35,7 @@ export class BoardController {
 
   @Post()
   @ApiOperation({ summary: 'Tạo mới một Board' })
+  @RequireWorkspaceOwnerOrLeader({ from: 'body', field: 'workspaceId' })
   create(@Body() createBoardDto: CreateBoardDto, @CurrentUser() user: User) {
     return this.boardService.create(createBoardDto, user.id);
   }
@@ -51,6 +54,7 @@ export class BoardController {
   }
 
   @Get(':boardId/sub-tasks/evaluation')
+  @RequireBoardOwnerOrLeader({ from: 'params', field: 'boardId' })
   @ApiOperation({
     summary:
       'Tổng hợp sub-task & file minh chứng theo Board để đánh giá (Tất cả, Bắt buộc, Do Task Leader tạo, Yêu cầu đánh giá, PASSED, FAILED)',
@@ -86,6 +90,7 @@ export class BoardController {
 
   @Patch(':id')
   @ApiOperation({ summary: 'Cập nhật thông tin Board' })
+  @RequireWorkspaceOwnerOrLeader({ from: 'params', field: 'id' })
   async update(
     @CurrentUser() user: User,
     @Param('id', ParseUUIDPipe) id: string,
@@ -115,7 +120,8 @@ export class BoardController {
     return this.boardService.getListMemberProject(boardId);
   }
 
-  @Delete(':id')
+  @Delete(':workspaceId/:id')
+  @RequireWorkspaceOwnerOrLeader({ from: 'params', field: 'workspaceId' })
   @ApiOperation({ summary: 'Xóa một Board' })
   async remove(
     @Param('id', ParseUUIDPipe) id: string,

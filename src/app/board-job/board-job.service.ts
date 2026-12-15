@@ -75,6 +75,7 @@ export class BoardJobService {
         workspaceId,
         currentUserId,
       );
+
     if (!isWsPrivileged) {
       throw new ForbiddenException(
         'Bạn không có quyền xem tổng hợp công việc giao của Workspace này',

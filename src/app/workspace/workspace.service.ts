@@ -87,7 +87,7 @@ export class WorkspaceService {
       where: {
         workspaceId,
         userId,
-        role: In([WorkspaceRole.OWNER]), // Kiểm tra role thuộc ADMIN hoặc LEADER
+        role: In([WorkspaceRole.OWNER, WorkspaceRole.LEADER_WORKSPACE]), // Kiểm tra role thuộc ADMIN hoặc LEADER
       },
     });
 

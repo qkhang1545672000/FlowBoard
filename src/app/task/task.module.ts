@@ -10,10 +10,11 @@ import { ColumnEntity } from '../column/entities/column.entity';
 import { BoardModule } from '../board/board.module';
 import { TaskMember } from './entities/task-member.entity';
 import { ActivityLogModule } from '../activity-log/activity-log.module';
+import { SubTask } from '../sub-task/entities/sub-task.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Task, Label, ColumnEntity, TaskMember]),
+    TypeOrmModule.forFeature([Task, Label, ColumnEntity, TaskMember, SubTask]),
     BoardModule,
     ActivityLogModule,
   ],

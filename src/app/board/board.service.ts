@@ -517,11 +517,6 @@ export class BoardService {
           column.tasks.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
 
           for (const task of column.tasks) {
-            (task as any).progress = calculateDynamicProgress(
-              task.startDate,
-              task.dueDate,
-            );
-
             (task as any).timeRemaining = calculateTimeRemaining(
               task.startDate,
               task.dueDate,
