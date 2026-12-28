@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsNumber, IsUUID } from 'class-validator';
+import { IsEmpty, IsNotEmpty, IsNumber, IsUUID } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class MoveTaskDto {
@@ -11,4 +11,14 @@ export class MoveTaskDto {
   @IsNumber()
   @IsNotEmpty()
   position: number;
+
+  // @ApiProperty({ description: 'ID của board' })
+  // @IsUUID()
+  // @IsEmpty()
+  // boardId: string;
+
+  // @ApiProperty({ description: 'ID của task' })
+  // @IsUUID()
+  // @IsEmpty()
+  // taskId: string;
 }

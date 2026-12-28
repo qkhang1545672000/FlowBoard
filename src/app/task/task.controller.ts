@@ -24,6 +24,8 @@ import { SessionAuthGuard } from 'src/core/guards/session-auth.guard';
 import { CurrentUser } from 'src/shared/decorators/current-user.decorator';
 import { User } from '../user/entities/user.entity';
 import { AssignTaskDto } from './dto/AssignTask.dto';
+import { RequireBoardOwnerOrLeader } from 'src/shared/decorators/require-board-owner-or-leader.decorator';
+import { RequireTaskOrBoardLeader } from 'src/shared/decorators/require-task-or-board-leader.decorator';
 
 @UseGuards(SessionAuthGuard)
 @ApiTags('Tasks')
@@ -77,6 +79,11 @@ export class TaskController {
   }
 
   @Patch(':id/move')
+  // @RequireTaskOrBoardLeader({
+  //   from: 'body',
+  //   boardField: 'boardId',
+  //   taskField: 'taskId', // hoặc sửa trong guard để lấy taskId từ params nếu route dùng :id
+  // })
   @ApiOperation({
     summary: 'Kéo thả / Di chuyển Task sang cột hoặc vị trí mới',
   })

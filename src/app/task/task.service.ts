@@ -349,12 +349,12 @@ export class TaskService {
       throw new NotFoundException(`Task với ID "${id}" không tồn tại.`);
     }
 
-    // 2. Lấy thông tin cột cũ (để lấy tên cột cũ)
+    // 2. Lấy thông tin cột cũ (để ghi log)
     const oldColumn = await this.columnRepository.findOne({
       where: { id: task.columnId },
     });
 
-    // 3. Kiểm tra Column mới có tồn tại không (để lấy tên cột đích)
+    // 3. Kiểm tra Column mới có tồn tại không
     const targetColumn = await this.columnRepository.findOne({
       where: { id: columnId },
     });
@@ -362,25 +362,38 @@ export class TaskService {
       throw new NotFoundException(`Column với ID "${columnId}" không tồn tại.`);
     }
 
-    // 4. Update columnId và position mới vào DB
+    // 4. Cập nhật trực tiếp columnId và position (dạng float) — CHỈ 1 QUERY!
     await this.taskRepository.update(id, {
       columnId: columnId,
       position: position,
     });
 
-    // 5. Đánh lại thứ tự position chuẩn trong cột mới
+    // 5. (Chỉ chạy khi cực kỳ hiếm) Kiểm tra nếu 2 task sát nhau quá mức (< 0.0001) mới đánh lại mốc
     const tasksInColumn = await this.taskRepository.find({
       where: { columnId },
       order: { position: 'ASC' },
     });
 
-    for (let i = 0; i < tasksInColumn.length; i++) {
-      await this.taskRepository.update(tasksInColumn[i].id, {
-        position: (i + 1) * 100,
-      });
+    let needRebalance = false;
+    for (let i = 1; i < tasksInColumn.length; i++) {
+      if (
+        Math.abs(tasksInColumn[i].position - tasksInColumn[i - 1].position) <
+        0.0001
+      ) {
+        needRebalance = true;
+        break;
+      }
     }
 
-    // 6. 📝 GHI LOG: Lưu vết di chuyển kèm đầy đủ ID và Tên của cột cũ lẫn cột mới
+    if (needRebalance) {
+      for (let i = 0; i < tasksInColumn.length; i++) {
+        await this.taskRepository.update(tasksInColumn[i].id, {
+          position: (i + 1) * 1000,
+        });
+      }
+    }
+
+    // 6. Ghi log lịch sử di chuyển
     if (user) {
       await this.activityLogService.create(user.id, {
         boardId: targetColumn.boardId,

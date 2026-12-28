@@ -115,10 +115,9 @@ export class BoardService {
       });
       const savedBoard = await queryRunner.manager.save(board);
 
-      // 2. Gom toàn bộ ID cần tra cứu trong Workspace (memberIds + ownerId + leaderId) để quy đổi chuẩn về userId
+      // 2. Gom toàn bộ ID cần tra cứu trong Workspace (memberIds + leaderId) để quy đổi chuẩn về userId
       const rawCandidateIds = [
         ...(createBoardDto.memberIds || []),
-        ...(createBoardDto.ownerId ? [createBoardDto.ownerId] : []),
         ...(createBoardDto.leaderId ? [createBoardDto.leaderId] : []),
       ];
       const uniqueCandidateIds = Array.from(new Set(rawCandidateIds));
@@ -151,38 +150,32 @@ export class BoardService {
         }
       }
 
-      // 3. Quy đổi ownerId (do FE gửi, mặc định fallback về currentUserId) và leaderId về userId chuẩn
-      const rawOwnerId = createBoardDto.ownerId || currentUserId;
-      const matchedOwner = workspaceMembers.find(
-        (m) => m.id === rawOwnerId || m.userId === rawOwnerId,
-      );
-      const ownerUserId = matchedOwner?.userId ?? rawOwnerId;
-
-      // Nếu FE không chọn leader khác thì coi leader trùng với ownerUserId
-      const rawLeaderId = createBoardDto.leaderId || ownerUserId;
-      const matchedLeader = workspaceMembers.find(
-        (m) => m.id === rawLeaderId || m.userId === rawLeaderId,
-      );
-      const leaderUserId = matchedLeader?.userId ?? rawLeaderId;
-
-      const isSameOwnerAndLeader = ownerUserId === leaderUserId;
+      // 3. Xác định board_leader:
+      // - Nếu FE có gửi leaderId -> quy đổi về userId chuẩn
+      // - Nếu không có leaderId -> mặc định lấy người tạo (currentUserId) làm board_leader
+      let leaderUserId: string = currentUserId;
+      if (createBoardDto.leaderId) {
+        const matchedLeader = workspaceMembers.find(
+          (m) =>
+            m.id === createBoardDto.leaderId ||
+            m.userId === createBoardDto.leaderId,
+        );
+        leaderUserId = matchedLeader?.userId ?? createBoardDto.leaderId;
+      }
 
       // 4. Phân bổ vai trò trong Board bằng Map<userId, BoardMemberRole>
       const userRoleMap = new Map<string, BoardMemberRole>();
+
+      // Mặc định thêm người tạo vào Board với vai trò BOARD_MEMBER bình thường
+      userRoleMap.set(currentUserId, BoardMemberRole.BOARD_MEMBER);
 
       // Gán BOARD_MEMBER cho các thành viên được chọn tham gia Board
       for (const userId of selectedMemberUserIds) {
         userRoleMap.set(userId, BoardMemberRole.BOARD_MEMBER);
       }
 
-      // Nếu owner và leader là 2 người khác nhau: gán BOARD_LEADER cho leaderUserId
-      // Nếu owner === leader: không gán BOARD_LEADER riêng vì người này sẽ là OWNER
-      if (!isSameOwnerAndLeader && leaderUserId) {
-        userRoleMap.set(leaderUserId, BoardMemberRole.BOARD_LEADER);
-      }
-
-      // Mặc định ownerUserId luôn mang vai trò OWNER (nếu owner === leader thì vẫn là OWNER)
-      userRoleMap.set(ownerUserId, BoardMemberRole.OWNER);
+      // Đảm bảo luôn có 1 BOARD_LEADER (là leaderId FE chọn, hoặc người tạo nếu FE không chọn)
+      userRoleMap.set(leaderUserId, BoardMemberRole.BOARD_LEADER);
 
       // 5. Chuyển Map thành danh sách Entity BoardMember và lưu vào DB
       const boardMembersToSave = Array.from(userRoleMap.entries()).map(

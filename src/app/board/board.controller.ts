@@ -89,8 +89,8 @@ export class BoardController {
   }
 
   @Patch(':id')
+  @RequireWorkspaceOwnerOrLeader({ from: 'body', field: 'workspaceId' })
   @ApiOperation({ summary: 'Cập nhật thông tin Board' })
-  @RequireWorkspaceOwnerOrLeader({ from: 'params', field: 'id' })
   async update(
     @CurrentUser() user: User,
     @Param('id', ParseUUIDPipe) id: string,

@@ -11,10 +11,20 @@ import { BoardModule } from '../board/board.module';
 import { TaskMember } from './entities/task-member.entity';
 import { ActivityLogModule } from '../activity-log/activity-log.module';
 import { SubTask } from '../sub-task/entities/sub-task.entity';
+import { Board } from '../board/entities/board.entity';
+import { BoardMember } from '../board/entities/board-member.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Task, Label, ColumnEntity, TaskMember, SubTask]),
+    TypeOrmModule.forFeature([
+      Task,
+      Label,
+      ColumnEntity,
+      TaskMember,
+      SubTask,
+      Board,
+      BoardMember,
+    ]),
     BoardModule,
     ActivityLogModule,
   ],

@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment */
+import { UseGuards } from '@nestjs/common';
 import {
   WebSocketGateway,
   SubscribeMessage,
@@ -8,6 +10,11 @@ import {
   OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { AuthGuard } from 'src/core/guards/auth.guard';
+import { BoardOwnerOrLeaderGuard } from 'src/core/guards/board-owner-or-leader.guard';
+import { RequireBoardOwnerOrLeader } from 'src/shared/decorators/require-board-owner-or-leader.decorator';
+import { RequireTaskLeader } from 'src/shared/decorators/require-task-leader.decorator';
+import { RequireTaskOrBoardLeader } from 'src/shared/decorators/require-task-or-board-leader.decorator';
 import { ColumnLockType } from 'src/shared/types/column-lock-type.enum';
 
 interface LockedUser {
@@ -26,7 +33,7 @@ interface UnlockTaskPayload {
   boardId: string;
   taskId: string;
 }
-
+@UseGuards(AuthGuard)
 @WebSocketGateway({
   cors: {
     origin: '*',
@@ -66,6 +73,9 @@ export class BoardGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() boardId: string,
     @ConnectedSocket() client: Socket,
   ) {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unused-vars
+    const user = client.data.user;
+
     const roomName = `board:${boardId}`;
     client.join(roomName);
     console.log(`Client ${client.id} đã vào room: ${roomName}`);
@@ -164,7 +174,8 @@ export class BoardGateway implements OnGatewayConnection, OnGatewayDisconnect {
       typeLock: payload.typeLock,
     });
   }
-
+  @UseGuards(AuthGuard, BoardOwnerOrLeaderGuard)
+  // @RequireTaskOrBoardLeader({ boardField: 'boardId', taskField: 'activeId' })
   @SubscribeMessage('move-task')
   handleMoveTask(
     @MessageBody()
@@ -176,6 +187,10 @@ export class BoardGateway implements OnGatewayConnection, OnGatewayDisconnect {
     },
     @ConnectedSocket() client: Socket,
   ) {
+    console.log(
+      '🚨 [BoardGateway] ĐÃ LỌT VÀO move-task! User:',
+      client.data?.user?.id,
+    );
     const roomName = `board:${payload.boardId}`;
     client.to(roomName).emit('task-moved', payload);
   }
