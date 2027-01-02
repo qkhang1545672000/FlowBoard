@@ -21,7 +21,10 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
-import { AuthService } from 'src/app/auth/auth.service';
+import {
+  type AccountStatusFilter,
+  AuthService,
+} from 'src/app/auth/auth.service';
 import { SessionAuthService } from 'src/app/auth/session-auth/session-auth.service';
 import { UserResponseDto } from 'src/app/user/dto/user-response.dto';
 import { User } from 'src/app/user/entities/user.entity';
@@ -32,6 +35,7 @@ import { ResEx } from 'src/swagger/response-examples';
 import { UpdateUserDto } from './dto/UpdateUser.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { AddXpDto } from './dto/add-xp.dto';
 
 @ApiTags('Xác thực (Auth)')
 @Controller('auth')
@@ -109,6 +113,26 @@ export class AuthController {
       authenticated: true,
       user: fullUser ? this.mapUserResponse(fullUser) : session.user,
     };
+  }
+
+  @Get('account')
+  @ApiOperation({
+    summary: 'Lấy danh sách tất cả user (có phân trang & lọc online/offline)',
+    operationId: 'get_all_account',
+  })
+  async getAllAccounts(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('status') status?: AccountStatusFilter,
+  ) {
+    const validStatus: AccountStatusFilter =
+      status === 'online' || status === 'offline' ? status : 'all';
+
+    return this.authService.getAllUsersForAdmin(
+      Number(page) || 1,
+      Number(limit) || 10,
+      validStatus,
+    );
   }
 
   @Get('session')
@@ -198,5 +222,19 @@ export class AuthController {
       ...updateUserDto,
       ...(imageUrl && { image: imageUrl }),
     });
+  }
+
+  @UseGuards(SessionAuthGuard)
+  @Patch(':id/xp')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Cộng XP cho tài khoản (đủ 100 XP tự động lên 1 Level)',
+    operationId: 'auth_add_user_xp',
+  })
+  async addUserXp(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() addXpDto: AddXpDto,
+  ) {
+    return this.authService.addUserXp(id, addXpDto.amount ?? 5);
   }
 }

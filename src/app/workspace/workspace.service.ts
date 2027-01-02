@@ -201,6 +201,61 @@ export class WorkspaceService {
     return { data: workspaces, total, hasMore };
   }
 
+  async getWorkspaces(
+    userId: string,
+    page: number = 1,
+    limit: number = 10,
+  ): Promise<{ data: any[]; total: number; hasMore: boolean }> {
+    // 1. Tính số lượng bản ghi cần bỏ qua (offset) dựa trên trang hiện tại
+    const skip = (page - 1) * limit;
+
+    // 2. Truy vấn toàn bộ Workspace trên CSDL kèm quan hệ boards và members (và thông tin user của từng member)
+    const [workspaces, total] = await this.workspaceRepository.findAndCount({
+      relations: {
+        boards: true,
+        members: {
+          user: true,
+        },
+      },
+      order: {
+        updatedAt: 'DESC', // Sắp xếp Workspace mới cập nhật lên đầu
+      },
+      skip,
+      take: limit,
+    });
+
+    // 3. Chuẩn hóa dữ liệu trả về cho từng Workspace
+    const data = workspaces.map((ws) => {
+      const members = ws.members ?? [];
+      const boards = ws.boards ?? [];
+
+      // Tìm xem userId hiện tại có nằm trong danh sách thành viên của Workspace này không
+      const currentMember = members.find((m) => m.userId === userId);
+
+      return {
+        ...ws,
+        startDate: ws.startDate ?? null,
+        dueDate: ws.dueDate ?? null,
+        // Tính tiến độ (%) và thời gian còn lại động theo ngày bắt đầu / kết thúc
+        progress: calculateDynamicProgress(ws.startDate, ws.dueDate),
+        timeRemaining: calculateTimeRemaining(ws.startDate, ws.dueDate),
+        // Tổng số board (dự án) trong Workspace
+        boardsCount: boards.length,
+        // Tổng số thành viên đã tham gia Workspace
+        memberCount: members.length,
+        // Cờ boolean: true = đã tham gia, false = chưa tham gia (dùng để ẩn/hiện nút "Yêu cầu tham gia")
+        isJoined: Boolean(currentMember),
+        // Vai trò của user hiện tại trong Workspace (null nếu chưa tham gia)
+        myRole: currentMember?.role ?? null,
+      };
+    });
+
+    // 4. Kiểm tra xem còn trang tiếp theo để phân trang (infinite scroll) hay không
+    const hasMore = page * limit < total;
+
+    return { data, total, hasMore };
+  }
+
   // ==========================================
   // 2. TẠO MỚI WORKSPACE (CREATE WITH TRANSACTION)
   // ==========================================
@@ -811,6 +866,92 @@ export class WorkspaceService {
       message: 'Đã gửi lời mời thành công qua Email và Hệ thống',
     };
   }
+  // Yêu cầu tham gia workspace
+  async requestJoinWorkspace(workspaceId: string, requester: User) {
+    const workspace = await this.getWorkspaceById(workspaceId);
+
+    // 1. Kiểm tra nếu người dùng đã là thành viên chính thức của Workspace
+    const existingMember = await this.memberRepository.findOne({
+      where: { workspaceId, userId: requester.id },
+    });
+
+    if (existingMember) {
+      throw new ConflictException('Bạn đã là thành viên của Workspace này rồi');
+    }
+
+    // 2. Kiểm tra nếu người dùng đã gửi yêu cầu tham gia trước đó và vẫn đang PENDING
+    const existingPendingRequest = await this.invitationRepository.findOne({
+      where: {
+        workspaceId,
+        email: requester.email,
+        status: InvitationStatus.PENDING,
+      },
+    });
+
+    if (existingPendingRequest) {
+      throw new BadRequestException(
+        `Bạn đã gửi yêu cầu tham gia Workspace '${workspace.name}' trước đó rồi và đang chờ Owner duyệt.`,
+      );
+    }
+
+    // 3. Tìm Workspace Owner của Workspace này để gửi thông báo duyệt
+    const workspaceOwner = await this.memberRepository.findOne({
+      where: {
+        workspaceId,
+        role: WorkspaceRole.OWNER, // ⚠️ Đổi thành 'role' nếu trong DB/Entity của bạn tên cột là role
+      },
+    });
+
+    if (!workspaceOwner) {
+      throw new NotFoundException(
+        'Không tìm thấy chủ sở hữu (Owner) của Workspace này',
+      );
+    }
+
+    // 4. Tạo Token và thời hạn hết hạn sau 7 ngày
+    const token = randomBytes(32).toString('hex');
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + 7);
+
+    const joinRequest = this.invitationRepository.create({
+      workspaceId,
+      email: requester.email,
+      inviterId: requester.id, // Ở đây là ID của người gửi yêu cầu tham gia
+      role: WorkspaceRole.MEMBER_WORKSPACE,
+      token,
+      expiresAt,
+      status: InvitationStatus.PENDING,
+    });
+
+    await this.invitationRepository.save(joinRequest);
+
+    // 5. Gửi thông báo In-app Realtime tới Workspace Owner
+    const requesterName = requester.name || requester.email;
+
+    await this.notificationService.createNotificationForScope({
+      senderId: requester.id,
+      type: NotificationType.WORKSPACE_INVITE, // Hoặc thêm NotificationType.WORKSPACE_JOIN_REQUEST nếu có
+      scope: NotificationScope.DIRECT,
+      specificUserId: workspaceOwner.userId,
+      workspaceId: workspaceId,
+      title: `${requesterName} đã gửi yêu cầu tham gia Workspace '${workspace.name}'`,
+      metadata: {
+        token,
+        requestId: joinRequest.id,
+        requesterId: requester.id,
+        requesterName,
+        requesterEmail: requester.email,
+        workspaceName: workspace.name,
+        isJoinRequest: true, // Cờ phân biệt với lời mời từ Owner gửi đi
+        content: '',
+      },
+    });
+
+    return {
+      success: true,
+      message: `Đã gửi yêu cầu tham gia Workspace '${workspace.name}' tới Owner thành công`,
+    };
+  }
 
   // Chấp nhận lời mời từ link/token trong email
   // workspace.service.ts
@@ -1079,5 +1220,161 @@ export class WorkspaceService {
 
     member.lastReadAt = new Date(); // Ghi nhận thời điểm hiện tại
     return await this.memberRepository.save(member);
+  }
+
+  async acceptJoinRequest(token: string, owner: User) {
+    // 1. Tìm yêu cầu theo token
+    const joinRequest = await this.invitationRepository.findOne({
+      where: { token },
+    });
+
+    if (!joinRequest) {
+      throw new NotFoundException('Không tìm thấy yêu cầu tham gia này');
+    }
+
+    if (joinRequest.status !== InvitationStatus.PENDING) {
+      throw new BadRequestException(
+        'Yêu cầu tham gia này đã được xử lý trước đó',
+      );
+    }
+
+    if (joinRequest.expiresAt < new Date()) {
+      throw new BadRequestException('Yêu cầu tham gia đã hết hạn');
+    }
+
+    // 2. Kiểm tra quyền: người duyệt phải là OWNER của Workspace này
+    const ownerMember = await this.memberRepository.findOne({
+      where: {
+        workspaceId: joinRequest.workspaceId,
+        userId: owner.id,
+        role: WorkspaceRole.OWNER, // ⚠️ Đổi thành roleWorkspace nếu Entity của bạn đặt tên vậy
+      },
+    });
+
+    if (!ownerMember) {
+      throw new ForbiddenException(
+        'Chỉ chủ sở hữu (Owner) của Workspace mới có quyền duyệt yêu cầu này',
+      );
+    }
+
+    const workspace = await this.getWorkspaceById(joinRequest.workspaceId);
+
+    // 3. Tìm tài khoản người gửi yêu cầu
+    const requester = await this.userRepository.findOne({
+      where: { email: joinRequest.email },
+    });
+
+    if (!requester) {
+      throw new NotFoundException('Không tìm thấy tài khoản người yêu cầu');
+    }
+
+    // 4. Thêm thành viên vào Workspace nếu chưa có
+    const existingMember = await this.memberRepository.findOne({
+      where: {
+        workspaceId: joinRequest.workspaceId,
+        userId: requester.id,
+      },
+    });
+
+    if (!existingMember) {
+      const newMember = this.memberRepository.create({
+        workspaceId: joinRequest.workspaceId,
+        userId: requester.id,
+        role: joinRequest.role ?? WorkspaceRole.MEMBER_WORKSPACE,
+      });
+      await this.memberRepository.save(newMember);
+    }
+
+    // 5. Cập nhật trạng thái yêu cầu thành ACCEPTED
+    joinRequest.status = InvitationStatus.ACCEPTED;
+    await this.invitationRepository.save(joinRequest);
+
+    // 6. Gửi thông báo realtime cho người yêu cầu biết đã được duyệt
+    await this.notificationService.createNotificationForScope({
+      senderId: owner.id,
+      type: NotificationType.SYSTEM,
+      scope: NotificationScope.DIRECT,
+      specificUserId: requester.id,
+      workspaceId: workspace.id,
+      title: `Yêu cầu tham gia Workspace '${workspace.name}' của bạn đã được chấp nhận`,
+      metadata: {
+        workspaceName: workspace.name,
+        ownerName: owner.name || owner.email,
+        status: 'ACCEPTED',
+      },
+    });
+
+    return {
+      success: true,
+      message: `Đã chấp nhận ${requester.name || requester.email} tham gia Workspace '${workspace.name}'`,
+    };
+  }
+
+  /**
+   * Workspace Owner TỪ CHỐI yêu cầu tham gia của member
+   */
+  async refuseJoinRequest(token: string, owner: User) {
+    // 1. Tìm yêu cầu theo token
+    const joinRequest = await this.invitationRepository.findOne({
+      where: { token },
+    });
+
+    if (!joinRequest) {
+      throw new NotFoundException('Không tìm thấy yêu cầu tham gia này');
+    }
+
+    if (joinRequest.status !== InvitationStatus.PENDING) {
+      throw new BadRequestException(
+        'Yêu cầu tham gia này đã được xử lý trước đó',
+      );
+    }
+
+    // 2. Kiểm tra quyền: người từ chối phải là OWNER của Workspace này
+    const ownerMember = await this.memberRepository.findOne({
+      where: {
+        workspaceId: joinRequest.workspaceId,
+        userId: owner.id,
+        role: WorkspaceRole.OWNER, // ⚠️ Đổi thành roleWorkspace nếu Entity của bạn đặt tên vậy
+      },
+    });
+
+    if (!ownerMember) {
+      throw new ForbiddenException(
+        'Chỉ chủ sở hữu (Owner) của Workspace mới có quyền từ chối yêu cầu này',
+      );
+    }
+
+    const workspace = await this.getWorkspaceById(joinRequest.workspaceId);
+
+    // 3. Cập nhật trạng thái yêu cầu thành bị từ chối
+    // ⚠️ Kiểm tra enum InvitationStatus của bạn dùng DECLINED, REJECTED hay REFUSED
+    joinRequest.status = InvitationStatus.DECLINED;
+    await this.invitationRepository.save(joinRequest);
+
+    // 4. Tìm người yêu cầu để gửi thông báo phản hồi
+    const requester = await this.userRepository.findOne({
+      where: { email: joinRequest.email },
+    });
+
+    if (requester) {
+      await this.notificationService.createNotificationForScope({
+        senderId: owner.id,
+        type: NotificationType.SYSTEM,
+        scope: NotificationScope.DIRECT,
+        specificUserId: requester.id,
+        workspaceId: workspace.id,
+        title: `Yêu cầu tham gia Workspace '${workspace.name}' của bạn đã bị từ chối`,
+        metadata: {
+          workspaceName: workspace.name,
+          ownerName: owner.name || owner.email,
+          status: 'DECLINED',
+        },
+      });
+    }
+
+    return {
+      success: true,
+      message: `Đã từ chối yêu cầu tham gia Workspace '${workspace.name}'`,
+    };
   }
 }

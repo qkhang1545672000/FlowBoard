@@ -46,7 +46,7 @@ export class UpdateUserDto {
   @ApiPropertyOptional({
     enum: UserRole,
     description: 'Vai trò người dùng',
-    example: UserRole.CUSTOMER,
+    example: UserRole.MEMBER,
   })
   @IsOptional()
   @IsEnum(UserRole)

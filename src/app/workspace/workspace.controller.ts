@@ -122,6 +122,30 @@ export class WorkspaceController {
       limit,
     };
   }
+
+  @Get('/w')
+  @ApiOkResponse({ type: [WorkspaceResponseDto] })
+  async getWorkspaces(
+    @CurrentUser() user: User,
+    @Query() query: PaginationQueryDto,
+  ) {
+    const { page = 1, limit = 10 } = query;
+
+    // Bỏ tham số type khi gọi service
+    const result = await this.workspaceService.getWorkspaces(
+      user.id,
+      page,
+      limit,
+    );
+
+    return {
+      data: result.data.map((ws) => this.mapWorkspaceResponse(ws)),
+      total: result.total,
+      hasMore: result.hasMore,
+      page,
+      limit,
+    };
+  }
   @Get(':id')
   @ApiOperation({
     summary: 'Lấy chi tiết Workspace và danh sách Boards theo ID',
@@ -236,6 +260,18 @@ export class WorkspaceController {
   ) {
     return this.workspaceService.sendInvitation(id, inviter, dto);
   }
+  @Post(':id/join-requests')
+  @ApiOperation({
+    summary: 'Gửi yêu cầu tham gia Workspace tới Owner',
+    operationId: 'workspace_request_join',
+  })
+  @ApiCreatedResponse({ description: 'Gửi yêu cầu tham gia thành công' })
+  async requestJoinWorkspace(
+    @Param('id') id: string,
+    @CurrentUser() requester: User,
+  ) {
+    return this.workspaceService.requestJoinWorkspace(id, requester);
+  }
 
   @Post('invitations/accept')
   @HttpCode(HttpStatus.OK)
@@ -263,6 +299,33 @@ export class WorkspaceController {
     @CurrentUser() user: User,
   ) {
     return this.workspaceService.refuseInvitation(token, user);
+  }
+  @Post('join-requests/accept')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Owner chấp nhận yêu cầu tham gia Workspace của member',
+    operationId: 'workspace_accept_join_request',
+  })
+  @ApiOkResponse({ description: 'Chấp nhận yêu cầu tham gia thành công' })
+  async acceptJoinRequest(
+    @Query('token') token: string,
+    @CurrentUser() owner: User,
+  ) {
+    return this.workspaceService.acceptJoinRequest(token, owner);
+  }
+
+  @Post('join-requests/refuse')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Owner từ chối yêu cầu tham gia Workspace của member',
+    operationId: 'workspace_refuse_join_request',
+  })
+  @ApiOkResponse({ description: 'Từ chối yêu cầu tham gia thành công' })
+  async refuseJoinRequest(
+    @Query('token') token: string,
+    @CurrentUser() owner: User,
+  ) {
+    return this.workspaceService.refuseJoinRequest(token, owner);
   }
 
   @Patch(':id/read')

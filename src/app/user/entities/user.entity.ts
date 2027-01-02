@@ -16,7 +16,7 @@ export class User extends BaseUuidEntity {
   @Column({ type: 'text', nullable: true })
   image: string | null;
 
-  @Column({ type: 'enum', enum: UserRole, default: UserRole.CUSTOMER })
+  @Column({ type: 'enum', enum: UserRole, default: UserRole.MEMBER })
   role: UserRole;
 
   @Column({ type: 'text', nullable: true })
@@ -27,6 +27,14 @@ export class User extends BaseUuidEntity {
 
   @Column({ type: 'text', nullable: true })
   gender: string | null;
+
+  // --- BỔ SUNG HỆ THỐNG KINH NGHIỆM & CẤP ĐỘ ---
+  @Column({ type: 'int', default: 0 })
+  xp: number;
+
+  @Column({ type: 'int', default: 1 })
+  level: number;
+  // ----------------------------------------------
 
   @DeleteDateColumn({ type: 'timestamptz', nullable: true })
   deletedAt: Date | null;

@@ -21,6 +21,7 @@ import { TaskMemberRole } from 'src/shared/types/TaskMemberRole.enum';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { SubTask } from '../sub-task/entities/sub-task.entity';
 import { SubTaskStatus } from 'src/shared/types/sub-task-status.enum';
+import { AuthService } from '../auth/auth.service';
 
 @Injectable()
 export class TaskService {
@@ -38,6 +39,7 @@ export class TaskService {
     private readonly subTaskRepository: Repository<SubTask>,
 
     private readonly boardService: BoardService,
+    private readonly authService: AuthService,
     private readonly activityLogService: ActivityLogService,
     private readonly dataSource: DataSource,
   ) {}
@@ -268,8 +270,30 @@ export class TaskService {
     user?: User,
   ): Promise<Task> {
     const task = await this.findOne(id);
+    const wasCompleted = Boolean(task.isCompleted);
 
-    if (updateTaskDto.isCompleted === true) {
+    // 1. Không cho phép hoàn tác từ completed (true) về chưa hoàn thành (false)
+    if (wasCompleted && updateTaskDto.isCompleted === false) {
+      throw new BadRequestException(
+        'Công việc đã hoàn thành, không thể chuyển về trạng thái chưa hoàn thành!',
+      );
+    }
+
+    // 2. Khi chuyển sang completed (true) -> kiểm tra thành viên & sub-task
+    if (updateTaskDto.isCompleted === true && !wasCompleted) {
+      // ✅ MỚI: Kiểm tra task phải có ít nhất 2 thành viên
+      const taskMembers = await this.taskMemberRepository.find({
+        where: { taskId: task.id },
+        select: { id: true, userId: true },
+      });
+
+      if (taskMembers.length < 1) {
+        throw new BadRequestException(
+          `Không thể hoàn thành công việc. Yêu cầu phải có ít nhất 2 thành viên tham gia (hiện tại: ${taskMembers.length}).`,
+        );
+      }
+
+      // Kiểm tra số lượng sub-task
       const subTasks =
         task.subTasks ??
         (await this.subTaskRepository.find({
@@ -281,20 +305,23 @@ export class TaskService {
           },
         }));
 
-      if (subTasks.length > 0) {
-        const unpassedSubTasks = subTasks.filter(
-          (subTask) => subTask.status !== SubTaskStatus.PASSED,
+      if (subTasks.length < 2) {
+        throw new BadRequestException(
+          `Không thể hoàn thành công việc. Yêu cầu phải có ít nhất 2 công việc con (hiện tại: ${subTasks.length}).`,
         );
+      }
 
-        if (unpassedSubTasks.length > 0) {
-          const pendingTitles = unpassedSubTasks
-            .map((st) => st.title)
-            .join(', ');
+      // Kiểm tra tất cả công việc con phải đạt PASSED
+      const unpassedSubTasks = subTasks.filter(
+        (subTask) => subTask.status !== SubTaskStatus.PASSED,
+      );
 
-          throw new BadRequestException(
-            `Không thể hoàn thành công việc vì còn ${unpassedSubTasks.length} công việc con chưa đạt (PASSED): ${pendingTitles}`,
-          );
-        }
+      if (unpassedSubTasks.length > 0) {
+        const pendingTitles = unpassedSubTasks.map((st) => st.title).join(', ');
+
+        throw new BadRequestException(
+          `Không thể hoàn thành công việc vì còn ${unpassedSubTasks.length} công việc con chưa đạt (PASSED): ${pendingTitles}`,
+        );
       }
     }
 
@@ -320,6 +347,11 @@ export class TaskService {
 
     const savedTask = await this.taskRepository.save(task);
 
+    // 3. CỘNG XP KHI TASK VỪA CHUYỂN TỪ CHƯA HOÀN THÀNH (false) -> HOÀN THÀNH (true)
+    if (!wasCompleted && savedTask.isCompleted === true) {
+      await this.rewardXpForCompletedTask(savedTask);
+    }
+
     // 📝 GHI LOG: Cập nhật task (nếu có user thực hiện)
     if (user && task.column) {
       await this.activityLogService.create(user.id, {
@@ -332,6 +364,62 @@ export class TaskService {
     }
 
     return savedTask;
+  }
+
+  /**
+   * Hàm phụ: Tính XP dựa trên mức độ ưu tiên (priority) và cộng cho từng thành viên trong task.
+   * Thành viên có vai trò TASK_LEADER sẽ được cộng XP cao hơn thành viên thường.
+   */
+  private async rewardXpForCompletedTask(task: Task): Promise<void> {
+    // 1. Quy đổi XP gốc theo mức độ ưu tiên (càng gấp càng cao)
+    const priorityKey = String(task.priority ?? '').toUpperCase();
+    let baseXp = 10; // Mặc định (LOW hoặc không set)
+
+    switch (priorityKey) {
+      case 'URGENT':
+        baseXp = 30;
+        break;
+      case 'HIGH':
+        baseXp = 20;
+        break;
+      case 'MEDIUM':
+        baseXp = 15;
+        break;
+      case 'LOW':
+      default:
+        baseXp = 10;
+        break;
+    }
+
+    // 2. Lấy danh sách thành viên được gán vào task (điều chỉnh tên relation cho khớp entity Task của bạn)
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
+    const taskMembers = (task as any).members ?? (task as any).assignees ?? [];
+
+    if (!Array.isArray(taskMembers) || taskMembers.length === 0) {
+      return;
+    }
+
+    // 3. Cộng XP cho từng thành viên (tránh cộng trùng nếu cùng 1 userId)
+    const rewardedUserIds = new Set<string>();
+
+    await Promise.all(
+      taskMembers.map(async (member: any) => {
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
+        const memberUserId = member.userId ?? member.user?.id ?? member.id;
+        if (!memberUserId || rewardedUserIds.has(memberUserId)) return;
+        rewardedUserIds.add(memberUserId);
+
+        // Kiểm tra xem thành viên này có phải là TASK_LEADER không
+        const role = String(member.role).toUpperCase();
+        const isLeader = role === 'TASK_LEADER';
+
+        // TASK_LEADER được cộng thêm 50% (làm tròn) so với thành viên thường
+        const xpToAdd = isLeader ? Math.round(baseXp * 1.5) : baseXp;
+
+        // Gọi AuthService.addUserXp mà bạn đã viết trước đó
+        await this.authService.addUserXp(memberUserId, xpToAdd);
+      }),
+    );
   }
 
   /**

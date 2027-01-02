@@ -13,6 +13,8 @@ import { ActivityLogModule } from '../activity-log/activity-log.module';
 import { SubTask } from '../sub-task/entities/sub-task.entity';
 import { Board } from '../board/entities/board.entity';
 import { BoardMember } from '../board/entities/board-member.entity';
+import { AuthModule } from '../auth/auth.module';
+import { User } from '../user/entities/user.entity';
 
 @Module({
   imports: [
@@ -24,9 +26,11 @@ import { BoardMember } from '../board/entities/board-member.entity';
       SubTask,
       Board,
       BoardMember,
+      User,
     ]),
     BoardModule,
     ActivityLogModule,
+    AuthModule,
   ],
   controllers: [TaskController],
   providers: [TaskService],

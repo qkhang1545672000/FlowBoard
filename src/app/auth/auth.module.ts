@@ -9,16 +9,17 @@ import { UserModule } from '../user/user.module';
 import { SessionAuthService } from './session-auth/session-auth.service';
 import { AuthGateway } from './auth.gateway';
 import { CloudinaryModule } from '../cloudinary/cloudinary.module';
+import { User } from '../user/entities/user.entity';
 
 @Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Account, Session, Verification]),
+    TypeOrmModule.forFeature([Account, Session, Verification, User]),
     UserModule,
     CloudinaryModule,
   ],
   providers: [SessionAuthService, AuthService, AuthGateway],
-  exports: [SessionAuthService],
+  exports: [SessionAuthService, AuthService],
   controllers: [AuthController],
 })
 export class AuthModule {}

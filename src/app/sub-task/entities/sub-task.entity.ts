@@ -97,4 +97,7 @@ export class SubTask extends BaseUuidEntity {
 
   @OneToMany(() => SubTaskFile, (file) => file.subTask)
   files: SubTaskFile[];
+
+  @Column({ type: 'int', default: 0 })
+  failedCount: number;
 }

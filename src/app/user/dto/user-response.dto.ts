@@ -52,4 +52,12 @@ export class UserResponseDto {
   @ApiProperty()
   @Expose()
   updatedAt: Date;
+
+  @ApiProperty()
+  @Expose()
+  xp: number;
+
+  @ApiProperty()
+  @Expose()
+  level: number;
 }
